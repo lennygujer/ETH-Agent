@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installation auf dem Ubuntu-Server.
 #   ./install.sh            -> mit Embeddings (sentence-transformers, CPU-Version von torch)
-#   EMBED=0 ./install.sh    -> nur Stichwortsuche (schneller, weniger RAM/Platz)
+
 set -euo pipefail
 cd "$(dirname "$0")"
 
