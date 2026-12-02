@@ -31,11 +31,34 @@ ETH_AGENT_HOST=127.0.0.1 ./scripts/setup_service.sh   # 172.17.0.1, falls Open W
 ```
 
 Danach in Open WebUI eine OpenAI-Verbindung mit `http://<host>:8100/v1` und dem angezeigten Schlüssel anlegen.
+Details: `docs/open-webui.md`.
 
 **Web-App:** Unter `/app` läuft im selben Dienst eine eigene Oberfläche. Dort wählt man eine PDF, zieht einen Rahmen
 um eine unklare Stelle und bekommt die Erklärung daneben. Zugriff nur über Tailscale; Einrichtung in
 [docs/webapp.md](docs/webapp.md).
-Details: `docs/open-webui.md`.
+
+## Server-Befehle (Übersicht)
+
+Alle Befehle im Terminal auf dem Server (z. B. über Terminus/Tailscale per SSH).
+
+| Was | Befehl |
+|---|---|
+| **Neue Version holen + neu starten** (nach einem Merge auf GitHub) | `~/eth-agent/app/scripts/update.sh` |
+| … dasselbe von Hand | `cd ~/eth-agent/app && git pull && systemctl --user restart eth-agent` |
+| Welche Version läuft? | `cd ~/eth-agent/app && git log --oneline -3` |
+| Läuft der Dienst? | `systemctl --user status eth-agent` |
+| Logs live ansehen (Ctrl+C beendet) | `journalctl --user -u eth-agent -f` |
+| Dienst neu starten | `systemctl --user restart eth-agent` |
+| Kurztest | `curl -s http://127.0.0.1:8100/health` |
+| Indexierung sofort starten | `systemctl --user start eth-agent-index` |
+| OneDrive-Sync sofort starten | `systemctl --user start eth-agent-sync` |
+| Dateien im Index anzeigen | `~/eth-agent/app/.venv/bin/eth-agent files` |
+| Web-App im Tailnet freigeben (einmalig) | `tailscale serve --bg --https=8443 http://127.0.0.1:8100` |
+| Freigaben anzeigen | `tailscale serve status` |
+| API-Schlüssel anzeigen (Login Web-App/Open WebUI) | `grep ETH_AGENT_API_KEY ~/eth-agent/app/.env` |
+
+Bricht `git pull` ab („local changes would be overwritten“), wurde auf dem Server eine Datei im Repo geändert:
+`git status` zeigt welche. `config.yaml` und `.env` sind davon nicht betroffen, die liegen nicht im Repo.
 
 ## Fächer
 
