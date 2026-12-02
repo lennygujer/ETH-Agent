@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ETH-Agent – Unterlagen</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+<style>
+  :root {
+    --bg:#f6f5f2; --panel:#ffffff; --ink:#1d1d1b; --muted:#6b6a66; --line:#e2e0da; --soft:#efede8;
+    --accent:#1f5fbf; --accent-soft:rgba(31,95,191,.12); --frame:#e8590c; --frame-soft:rgba(232,89,12,.12);
+    --viewer:#d9d7d1; --shadow:0 6px 24px rgba(0,0,0,.14);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:#161615; --panel:#1f1f1d; --ink:#ecebe7; --muted:#9a9993; --line:#33332f; --soft:#2a2a27;
+      --accent:#6ea0ff; --accent-soft:rgba(110,160,255,.15); --frame:#ff8a3d; --frame-soft:rgba(255,138,61,.15);
+      --viewer:#0f0f0e; --shadow:0 6px 24px rgba(0,0,0,.5);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height:100%; margin:0; overflow:hidden; }
+  body { background:var(--bg); color:var(--ink); font:14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+         display:grid; grid-template-columns: 270px 1fr 0; overflow:hidden; }
+  body.panel-open { grid-template-columns: 270px 1fr minmax(360px, 34vw); }
+  body.nav-closed { grid-template-columns: 0 1fr 0; }
+  body.nav-closed.panel-open { grid-template-columns: 0 1fr minmax(360px, 34vw); }
+  button { font:inherit; color:inherit; }
+
+  /* ---------- Menü ---------- */
+  #nav { background:var(--panel); border-right:1px solid var(--line); overflow:auto; min-width:0; }
+  #nav header { padding:14px 14px 8px; display:flex; align-items:center; justify-content:space-between; }
+  #nav h1 { font-size:15px; margin:0; letter-spacing:.2px; }
+  #nav a.small { color:var(--muted); font-size:12px; text-decoration:none; }
+  #filter { margin:0 12px 8px; width:calc(100% - 24px); padding:7px 10px; border:1px solid var(--line);
+            border-radius:8px; background:var(--bg); color:var(--ink); font:inherit; }
+  details.course { border-top:1px solid var(--line); }
+  details.course > summary { padding:9px 14px; cursor:pointer; font-weight:600; list-style:none;
+                             display:flex; justify-content:space-between; gap:8px; }
+  details.course > summary::-webkit-details-marker { display:none; }
+  details.course > summary .sem { color:var(--muted); font-weight:400; font-size:12px; }
+  .group { padding:4px 14px 2px 22px; color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.6px; }
+  .file { display:block; width:100%; text-align:left; border:0; background:none; padding:5px 14px 5px 22px;
+          cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
+  .file:hover { background:var(--soft); }
+  .file.active { background:var(--accent-soft); color:var(--accent); font-weight:600; }
+  .empty { padding:16px; color:var(--muted); }
+
+  /* ---------- Viewer ---------- */
+  #main { display:flex; flex-direction:column; min-width:0; min-height:0; }
+  #toolbar { display:flex; align-items:center; gap:6px; padding:8px 10px; background:var(--panel);
+             border-bottom:1px solid var(--line); }
+  #toolbar .title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+  .tb { border:1px solid var(--line); background:var(--bg); border-radius:7px; padding:5px 9px; cursor:pointer;
+        white-space:nowrap; }
+  .tb:hover { background:var(--soft); }
+  .tb.on { background:var(--frame-soft); border-color:var(--frame); color:var(--frame); font-weight:600; }
+  #pageinfo { color:var(--muted); font-variant-numeric:tabular-nums; min-width:70px; text-align:center; white-space:nowrap; }
+  #viewer { flex:1; overflow:auto; background:var(--viewer); padding:18px 0 60px; position:relative; }
+  #pages { display:flex; flex-direction:column; align-items:center; gap:14px; }
+  .page { position:relative; background:#fff; box-shadow:0 1px 4px rgba(0,0,0,.25); }
+  .page canvas { display:block; width:100%; height:100%; }
+  .page .overlay { position:absolute; inset:0; }
+  body.frame-mode .page .overlay { cursor:crosshair; touch-action:none; }
+  .page .pno { position:absolute; left:-44px; top:4px; color:var(--muted); font-size:11px; }
+  .sel { position:absolute; border:2px solid var(--frame); background:var(--frame-soft); border-radius:3px;
+         pointer-events:none; }
+  .sel.done { border-style:solid; box-shadow:0 0 0 9999px rgba(0,0,0,.0); }
+  #hello { max-width:520px; margin:60px auto; color:var(--muted); text-align:center; line-height:1.7; }
+  #hello b { color:var(--ink); }
+
+  /* ---------- Aktionsmenü am Rahmen ---------- */
+  #actions { position:absolute; z-index:20; background:var(--panel); border:1px solid var(--line); border-radius:10px;
+             box-shadow:var(--shadow); padding:6px; display:none; width:300px; }
+  #actions .row { display:flex; flex-wrap:wrap; gap:5px; }
+  #actions button.act { border:1px solid var(--line); background:var(--bg); border-radius:7px; padding:5px 9px; cursor:pointer; }
+  #actions button.act.primary { background:var(--frame); color:#fff; border-color:var(--frame); font-weight:600; }
+  #actions button.act:hover { filter:brightness(.96); }
+  #actions input { margin-top:6px; width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:7px;
+                   background:var(--bg); color:var(--ink); font:inherit; }
+
+  /* ---------- Antwortfenster ---------- */
+  #panel { background:var(--panel); border-left:1px solid var(--line); display:flex; flex-direction:column;
+           min-width:0; min-height:0; overflow:hidden; }
+  #panel header { display:flex; align-items:center; gap:8px; padding:10px 12px; border-bottom:1px solid var(--line); }
+  #panel header .t { flex:1; font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #panel header .t small { color:var(--muted); font-weight:400; }
+  #thumb { max-width:100%; max-height:150px; display:block; margin:10px auto 0; border:1px solid var(--line);
+           border-radius:6px; background:#fff; cursor:pointer; }
+  #thread { flex:1; overflow:auto; padding:6px 14px 14px; }
+  .msg { margin:12px 0; }
+  .msg.user { margin-left:auto; max-width:85%; background:var(--accent-soft); color:var(--ink); padding:7px 11px;
+              border-radius:12px 12px 2px 12px; width:fit-content; }
+  .msg.bot { line-height:1.6; }
+  .msg.bot h1, .msg.bot h2, .msg.bot h3 { font-size:15px; margin:14px 0 6px; }
+  .msg.bot p { margin:8px 0; }
+  .msg.bot pre { background:var(--soft); padding:8px; border-radius:6px; overflow:auto; }
+  .msg.bot code { background:var(--soft); padding:1px 4px; border-radius:4px; font-size:13px; }
+  .msg.bot .katex-display { overflow-x:auto; overflow-y:hidden; padding:2px 0; }
+  .msg.err { color:#c0392b; }
+  .meta { color:var(--muted); font-size:12px; margin-top:6px; }
+  .sources { margin-top:8px; font-size:12px; }
+  .sources a { color:var(--accent); cursor:pointer; text-decoration:none; display:block; }
+  .sources a:hover { text-decoration:underline; }
+  details.status { color:var(--muted); font-size:12px; margin:8px 0; }
+  details.status summary { cursor:pointer; }
+  .spinner { display:inline-block; width:10px; height:10px; border:2px solid var(--muted); border-top-color:transparent;
+             border-radius:50%; animation:spin .8s linear infinite; vertical-align:-1px; margin-right:6px; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  #ask { display:flex; gap:6px; padding:10px; border-top:1px solid var(--line); }
+  #ask textarea { flex:1; resize:none; height:40px; max-height:120px; padding:9px 10px; border:1px solid var(--line);
+                  border-radius:8px; background:var(--bg); color:var(--ink); font:inherit; }
+  #ask button { border:0; background:var(--accent); color:#fff; border-radius:8px; padding:0 14px; font-weight:600; cursor:pointer; }
+  #ask button:disabled { opacity:.5; cursor:default; }
+
+  @media (max-width: 900px) {
+    body, body.panel-open, body.nav-closed, body.nav-closed.panel-open { grid-template-columns: 0 1fr 0; }
+    body:not(.nav-closed) #nav { position:fixed; inset:0 auto 0 0; width:82vw; z-index:30; box-shadow:var(--shadow); }
+    body.panel-open #panel { position:fixed; inset:auto 0 0 0; height:62vh; z-index:25; border-left:0;
+                             border-top:1px solid var(--line); box-shadow:var(--shadow); border-radius:14px 14px 0 0; }
+    .page .pno { display:none; }
+    #toolbar { gap:4px; padding:6px; }
+    #toolbar .title, #btnFit { display:none; }
+    #pageinfo { min-width:0; flex:1; }
+    .tb { padding:5px 8px; }
+  }
+</style>
+</head>
+<body class="frame-mode">
+
+<aside id="nav">
+  <header><h1>Unterlagen</h1><a class="small" href="/app/logout">Abmelden</a></header>
+  <input id="filter" placeholder="Datei suchen …" autocomplete="off">
+  <div id="courses"><div class="empty">Lade Fächer …</div></div>
+</aside>
+
+<section id="main">
+  <div id="toolbar">
+    <button class="tb" id="btnNav" title="Menü ein/aus">☰</button>
+    <div class="title" id="docTitle">Keine Datei geöffnet</div>
+    <button class="tb" id="btnOut" title="Verkleinern">−</button>
+    <button class="tb" id="btnFit" title="An Breite anpassen">Breite</button>
+    <button class="tb" id="btnIn" title="Vergrössern">+</button>
+    <span id="pageinfo"></span>
+    <button class="tb on" id="btnFrame" title="Rahmen ziehen ein/aus (Taste R)">▭ Rahmen</button>
+    <button class="tb" id="btnPanel" title="Antwortfenster ein/aus">💬</button>
+  </div>
+  <div id="viewer">
+    <div id="hello">
+      <b>Datei links wählen.</b><br>
+      Dann mit gedrückter Maus einen <b>Rahmen</b> um die Stelle ziehen, die du nicht verstehst,
+      und im Menü wählen, was du brauchst. Die Erklärung erscheint rechts.<br>
+      Zum Scrollen auf dem Handy den Rahmen-Modus kurz ausschalten (▭).
+    </div>
+    <div id="pages"></div>
+    <div id="actions">
+      <div class="row">
+        <button class="act primary" data-act="erklaeren">Versteh ich nicht</button>
+        <button class="act" data-act="schritte">Schritt für Schritt</button>
+        <button class="act" data-act="intuition">Intuition</button>
+        <button class="act" data-act="beispiel">Beispiel</button>
+      </div>
+      <input id="ownq" placeholder="Eigene Frage zum Ausschnitt … (Enter)">
+    </div>
+  </div>
+</section>
+
+<aside id="panel">
+  <header>
+    <div class="t" id="panelTitle">Erklärung</div>
+    <button class="tb" id="btnClose" title="Schliessen">✕</button>
+  </header>
+  <div id="thread"></div>
+  <form id="ask">
+    <textarea id="askText" placeholder="Nachfragen zum Ausschnitt …"></textarea>
+    <button id="askBtn" type="submit">↑</button>
+  </form>
+</aside>
+
+<script type="module">
+import * as pdfjsLib from "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs";
+pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs";
+
+const $ = (s) => document.querySelector(s);
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem("eth-agent:" + k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem("eth-agent:" + k, JSON.stringify(v)); } catch {} },
+};
+const ACT_LABEL = { erklaeren: "Versteh ich nicht", schritte: "Schritt für Schritt", intuition: "Intuition",
+                    beispiel: "Beispiel" };
+
+let courses = [];
+let doc = null;          // { course, path, name, pdf, pages: [{div, canvas, rendered, vp}] }
+let scale = null;        // null = an Breite anpassen
+let selection = null;    // { page, rect:[x0,y0,x1,y1] }  (0..1)
+let thread = null;       // { course, path, page, rect, history:[{role,text}] }
+let busy = false;
+
+/* ------------------------------------------------------------ API */
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  if (r.status === 401) { location.href = "/app/login"; throw new Error("401"); }
+  if (!r.ok) throw new Error((await r.text()) || r.statusText);
+  return r;
+}
+
+/* ------------------------------------------------------------ Menü */
+async function loadCourses() {
+  try {
+    courses = (await (await api("/api/ui/courses")).json()).courses;
+  } catch (e) {
+    $("#courses").innerHTML = `<div class="empty">Fehler beim Laden: ${esc(e.message)}</div>`;
+    return;
+  }
+  renderNav();
+  const last = store.get("last");
+  if (last && courses.some(c => c.id === last.course && c.files.some(f => f.path === last.path))) {
+    openFile(last.course, last.path, last.page || 1);
+  }
+}
+
+function renderNav() {
+  const q = $("#filter").value.trim().toLowerCase();
+  const saved = store.get("openCourses");
+  const open = new Set(saved || (courses[0] ? [courses[0].id] : []));   // beim ersten Besuch: erstes Fach offen
+  const box = $("#courses");
+  box.innerHTML = "";
+  if (!courses.length) { box.innerHTML = '<div class="empty">Keine PDFs im Material-Ordner gefunden.</div>'; return; }
+  for (const c of courses) {
+    const files = c.files.filter(f => !q || f.path.toLowerCase().includes(q));
+    if (!files.length) continue;
+    const d = document.createElement("details");
+    d.className = "course";
+    d.open = !!q || open.has(c.id) || (doc && doc.course === c.id);
+    d.innerHTML = `<summary><span>${esc(c.name)}</span><span class="sem">${esc(c.semester || "")}</span></summary>`;
+    d.addEventListener("toggle", () => {
+      const s = new Set(store.get("openCourses") || [...open]);
+      d.open ? s.add(c.id) : s.delete(c.id);
+      store.set("openCourses", [...s]);
+    });
+    let group = null;
+    for (const f of files) {
+      if (f.group !== group) {
+        group = f.group;
+        if (group) { const g = document.createElement("div"); g.className = "group"; g.textContent = group; d.appendChild(g); }
+      }
+      const b = document.createElement("button");
+      b.className = "file" + (doc && doc.course === c.id && doc.path === f.path ? " active" : "");
+      b.textContent = f.name;
+      b.title = f.path + (f.pages ? ` · ${f.pages} S.` : "");
+      b.onclick = () => { openFile(c.id, f.path, 1); if (innerWidth <= 900) document.body.classList.add("nav-closed"); };
+      d.appendChild(b);
+    }
+    box.appendChild(d);
+  }
+}
+
+/* ------------------------------------------------------------ PDF */
+async function openFile(courseId, path, page = 1) {
+  if (doc && doc.course === courseId && doc.path === path) { scrollToPage(page); return; }
+  hideActions();
+  clearSelection();
+  $("#hello").style.display = "none";
+  const pagesBox = $("#pages");
+  pagesBox.innerHTML = "";
+  $("#docTitle").textContent = path.split("/").pop() + " · lädt …";
+  const url = `/api/ui/pdf/${encodeURIComponent(courseId)}?path=${encodeURIComponent(path)}`;
+  let pdf;
+  try {
+    pdf = await pdfjsLib.getDocument({ url, withCredentials: true }).promise;
+  } catch (e) {
+    $("#docTitle").textContent = "Konnte die PDF nicht laden";
+    return;
+  }
+  const course = courses.find(c => c.id === courseId);
+  doc = { course: courseId, courseName: course ? course.name : courseId, path, name: path.split("/").pop(), pdf, pages: [] };
+  $("#docTitle").textContent = `${doc.courseName} · ${doc.name}`;
+  store.set("last", { course: courseId, path, page });
+  renderNav();
+  const first = await pdf.getPage(1);
+  const base = first.getViewport({ scale: 1 });
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const div = document.createElement("div");
+    div.className = "page";
+    div.dataset.page = i;
+    div.innerHTML = `<span class="pno">${i}</span><canvas></canvas><div class="overlay"></div>`;
+    pagesBox.appendChild(div);
+    const p = { div, canvas: div.querySelector("canvas"), rendered: 0, ratio: base.height / base.width, pdfPage: null };
+    doc.pages.push(p);
+    attachFrame(div, i);
+  }
+  layout();
+  observer.disconnect();
+  doc.pages.forEach(p => observer.observe(p.div));
+  scrollToPage(page);
+}
+
+function currentScale() {
+  if (scale) return scale;
+  const w = $("#viewer").clientWidth - 48;
+  return Math.max(0.4, Math.min(3, w / 612));       // 612 pt = A4/Letter-Breite
+}
+
+function layout() {
+  if (!doc) return;
+  const s = currentScale();
+  for (const p of doc.pages) {
+    const w = Math.round(612 * s);
+    p.div.style.width = w + "px";
+    p.div.style.height = Math.round(w * p.ratio) + "px";
+  }
+  doc.pages.forEach(p => { if (p.rendered && p.rendered !== s) p.rendered = 0; });
+  renderVisible();
+  redrawSelection();
+}
+
+const observer = new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) renderPage(+e.target.dataset.page);
+  updatePageInfo();
+}, { root: document.querySelector("#viewer"), rootMargin: "600px 0px" });
+
+function renderVisible() {
+  if (!doc) return;
+  const v = $("#viewer").getBoundingClientRect();
+  doc.pages.forEach((p, i) => {
+    const r = p.div.getBoundingClientRect();
+    if (r.bottom > v.top - 600 && r.top < v.bottom + 600) renderPage(i + 1);
+  });
+}
+
+async function renderPage(n) {
+  const d = doc; if (!d) return;
+  const p = d.pages[n - 1];
+  const s = currentScale();
+  if (p.rendered === s || p.rendering === s) return;
+  p.rendering = s;
+  const page = p.pdfPage || (p.pdfPage = await d.pdf.getPage(n));
+  const cssW = parseFloat(p.div.style.width);
+  const vp1 = page.getViewport({ scale: 1 });
+  p.ratio = vp1.height / vp1.width;
+  p.div.style.height = Math.round(cssW * p.ratio) + "px";
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const vp = page.getViewport({ scale: (cssW / vp1.width) * dpr });
+  const c = p.canvas;
+  c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+  try {
+    if (p.task) p.task.cancel();
+    p.task = page.render({ canvasContext: c.getContext("2d"), viewport: vp });
+    await p.task.promise;
+    if (d === doc) p.rendered = s;
+  } catch (e) { /* abgebrochen */ }
+  p.rendering = 0;
+}
+
+function visiblePage() {
+  if (!doc) return 1;
+  const v = $("#viewer").getBoundingClientRect();
+  const mid = v.top + v.height / 3;
+  for (const p of doc.pages) {
+    const r = p.div.getBoundingClientRect();
+    if (r.bottom >= mid) return +p.div.dataset.page;
+  }
+  return doc.pages.length;
+}
+function updatePageInfo() {
+  if (!doc) return;
+  const n = visiblePage();
+  $("#pageinfo").textContent = `${n} / ${doc.pages.length}`;
+}
+function scrollToPage(n) {
+  if (!doc) return;
+  const p = doc.pages[Math.min(Math.max(n, 1), doc.pages.length) - 1];
+  $("#viewer").scrollTop = p.div.offsetTop - 12;
+  updatePageInfo();
+}
+
+let saveTimer = null;
+$("#viewer").addEventListener("scroll", () => {
+  updatePageInfo();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => doc && store.set("last", { course: doc.course, path: doc.path, page: visiblePage() }), 400);
+});
+let resizeTimer = null;
+addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { const n = visiblePage(); layout(); scrollToPage(n); }, 150); });
+
+function zoom(f) {
+  const n = visiblePage();
+  scale = f === null ? null : Math.max(0.4, Math.min(4, currentScale() * f));
+  layout(); scrollToPage(n);
+}
+$("#btnIn").onclick = () => zoom(1.2);
+$("#btnOut").onclick = () => zoom(1 / 1.2);
+$("#btnFit").onclick = () => zoom(null);
+
+/* ------------------------------------------------------------ Rahmen ziehen */
+function attachFrame(div, pageNo) {
+  const ov = div.querySelector(".overlay");
+  let start = null, box = null;
+  ov.addEventListener("pointerdown", (e) => {
+    if (!document.body.classList.contains("frame-mode") || e.button !== 0) return;
+    e.preventDefault();
+    hideActions();
+    clearSelection();
+    ov.setPointerCapture(e.pointerId);
+    const r = ov.getBoundingClientRect();
+    start = [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+    box = document.createElement("div");
+    box.className = "sel";
+    ov.appendChild(box);
+  });
+  ov.addEventListener("pointermove", (e) => {
+    if (!start) return;
+    const r = ov.getBoundingClientRect();
+    const cur = [clamp((e.clientX - r.left) / r.width), clamp((e.clientY - r.top) / r.height)];
+    placeBox(box, [start[0], start[1], cur[0], cur[1]]);
+    box.dataset.rect = JSON.stringify(norm([start[0], start[1], cur[0], cur[1]]));
+  });
+  const end = () => {
+    if (!start) return;
+    start = null;
+    const rect = box && box.dataset.rect ? JSON.parse(box.dataset.rect) : null;
+    const r = ov.getBoundingClientRect();
+    if (!rect || (rect[2] - rect[0]) * r.width < 12 || (rect[3] - rect[1]) * r.height < 10) {
+      box && box.remove(); box = null; return;
+    }
+    box.classList.add("done");
+    selection = { page: pageNo, rect, el: box };
+    showActions(box);
+  };
+  ov.addEventListener("pointerup", end);
+  ov.addEventListener("pointercancel", end);
+}
+const clamp = (v) => Math.min(1, Math.max(0, v));
+const norm = ([a, b, c, d]) => [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)];
+function placeBox(el, rect) {
+  const [x0, y0, x1, y1] = norm(rect);
+  Object.assign(el.style, { left: x0 * 100 + "%", top: y0 * 100 + "%", width: (x1 - x0) * 100 + "%", height: (y1 - y0) * 100 + "%" });
+}
+function clearSelection() {
+  document.querySelectorAll(".sel").forEach(el => { if (!thread || el !== thread.el) el.remove(); });
+  selection = null;
+}
+function redrawSelection() {
+  // Rahmen liegen in Prozent – sie wandern beim Zoomen automatisch mit.
+}
+
+function showActions(box) {
+  const a = $("#actions");
+  const viewer = $("#viewer");
+  const br = box.getBoundingClientRect(), vr = viewer.getBoundingClientRect();
+  let left = br.left - vr.left + viewer.scrollLeft;
+  let top = br.bottom - vr.top + viewer.scrollTop + 8;
+  left = Math.max(8, Math.min(left, viewer.scrollWidth - 310));
+  a.style.left = left + "px";
+  a.style.top = top + "px";
+  a.style.display = "block";
+  $("#ownq").value = "";
+  if (top + 110 > viewer.scrollTop + viewer.clientHeight) viewer.scrollTop = top + 120 - viewer.clientHeight;
+}
+function revealFrame(el) {
+  // Nur den Viewer scrollen (scrollIntoView würde auf dem Handy die ganze Seite seitwärts schieben).
+  const v = $("#viewer"), vr = v.getBoundingClientRect(), r = el.getBoundingClientRect();
+  const panel = $("#panel").getBoundingClientRect();
+  const visibleBottom = innerWidth <= 900 && document.body.classList.contains("panel-open") ? panel.top : vr.bottom;
+  const room = visibleBottom - vr.top;
+  v.scrollTo({ top: v.scrollTop + (r.top - vr.top) - Math.max(12, (room - r.height) / 2), behavior: "smooth" });
+}
+function hideActions() { $("#actions").style.display = "none"; }
+
+$("#actions").addEventListener("pointerdown", (e) => e.stopPropagation());
+document.querySelectorAll("#actions .act").forEach(b => b.onclick = () => startThread(b.dataset.act, ""));
+$("#ownq").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && $("#ownq").value.trim()) startThread("frage", $("#ownq").value.trim());
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { hideActions(); if (!busy) clearSelection(); }
+  if ((e.key === "r" || e.key === "R") && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) toggleFrame();
+});
+function toggleFrame() {
+  document.body.classList.toggle("frame-mode");
+  $("#btnFrame").classList.toggle("on", document.body.classList.contains("frame-mode"));
+}
+$("#btnFrame").onclick = toggleFrame;
+$("#btnNav").onclick = () => { document.body.classList.toggle("nav-closed"); setTimeout(layout, 50); };
+$("#btnPanel").onclick = () => { document.body.classList.toggle("panel-open"); setTimeout(layout, 50); };
+$("#btnClose").onclick = () => { document.body.classList.remove("panel-open"); setTimeout(layout, 50); };
+$("#filter").addEventListener("input", renderNav);
+
+/* ------------------------------------------------------------ Antwortfenster */
+function cropThumb(pageNo, rect) {
+  const c = doc.pages[pageNo - 1].canvas;
+  if (!c.width) return null;
+  const [x0, y0, x1, y1] = rect;
+  const w = Math.max(1, (x1 - x0) * c.width), h = Math.max(1, (y1 - y0) * c.height);
+  const out = document.createElement("canvas");
+  const k = Math.min(1, 700 / w);
+  out.width = w * k; out.height = h * k;
+  out.getContext("2d").drawImage(c, x0 * c.width, y0 * c.height, w, h, 0, 0, out.width, out.height);
+  return out.toDataURL("image/png");
+}
+
+function startThread(action, question) {
+  if (!selection || !doc) return;
+  hideActions();
+  if (thread && thread.el && thread.el !== selection.el) thread.el.remove();
+  thread = { course: doc.course, courseName: doc.courseName, path: doc.path, name: doc.name,
+             page: selection.page, rect: selection.rect, el: selection.el, history: [] };
+  $("#panelTitle").innerHTML = `Ausschnitt <small>· ${esc(thread.name)}, S. ${thread.page}</small>`;
+  const box = $("#thread");
+  box.innerHTML = "";
+  const src = cropThumb(thread.page, thread.rect);
+  if (src) {
+    const img = document.createElement("img");
+    img.id = "thumb"; img.src = src; img.title = "Zur Stelle springen";
+    img.onclick = () => openFile(thread.course, thread.path, thread.page);
+    box.appendChild(img);
+  }
+  document.body.classList.add("panel-open");
+  setTimeout(() => { layout(); revealFrame(thread.el); }, 60);
+  send(action, question);
+}
+
+async function send(action, question) {
+  if (!thread || busy) return;
+  busy = true;
+  $("#askBtn").disabled = true;
+  const label = question || ACT_LABEL[action] || action;
+  addMsg("user", esc(label));
+  const st = document.createElement("details");
+  st.className = "status"; st.open = true;
+  st.innerHTML = '<summary><span class="spinner"></span>Arbeite …</summary><div class="lines"></div>';
+  $("#thread").appendChild(st);
+  scrollThread();
+  const body = { course: thread.course, path: thread.path, page: thread.page, rect: thread.rect,
+                 action, question, history: thread.history };
+  let answer = null, error = null;
+  try {
+    const r = await api("/api/ui/explain", { method: "POST", headers: { "Content-Type": "application/json" },
+                                             body: JSON.stringify(body) });
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (!line) continue;
+        const ev = JSON.parse(line);
+        if (ev.type === "status") {
+          const d = document.createElement("div"); d.textContent = "· " + ev.text;
+          st.querySelector(".lines").appendChild(d);
+          st.querySelector("summary").innerHTML = '<span class="spinner"></span>' + esc(ev.text);
+          scrollThread();
+        } else if (ev.type === "answer") answer = ev;
+        else if (ev.type === "error") error = ev.text;
+      }
+    }
+  } catch (e) { error = e.message; }
+  st.open = false;
+  st.querySelector("summary").textContent = "Arbeitsschritte";
+  if (answer) {
+    const el = addMsg("bot", renderMarkdown(answer.text));
+    if (answer.sources && answer.sources.length) {
+      const s = document.createElement("div"); s.className = "sources";
+      s.innerHTML = "<b>Quellen</b>";
+      answer.sources.forEach(src => {
+        const a = document.createElement("a");
+        a.textContent = `[${src.n}] ${src.citation}`;
+        a.onclick = () => openFile(src.course, src.path, src.page || 1);
+        s.appendChild(a);
+      });
+      el.appendChild(s);
+    }
+    if (answer.provider) { const m = document.createElement("div"); m.className = "meta"; m.textContent = "Modell: " + answer.provider; el.appendChild(m); }
+    thread.history.push({ role: "user", text: label }, { role: "assistant", text: answer.text });
+  } else {
+    addMsg("bot err", esc(error || "Keine Antwort erhalten."));
+  }
+  busy = false;
+  $("#askBtn").disabled = false;
+  scrollThread();
+}
+
+function addMsg(cls, html) {
+  const d = document.createElement("div");
+  d.className = "msg " + cls;
+  d.innerHTML = html;
+  $("#thread").appendChild(d);
+  return d;
+}
+function scrollThread() { const t = $("#thread"); t.scrollTop = t.scrollHeight; }
+
+$("#ask").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const t = $("#askText").value.trim();
+  if (!t || !thread) return;
+  $("#askText").value = "";
+  send("frage", t);
+});
+$("#askText").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#ask").requestSubmit(); }
+});
+
+/* ------------------------------------------------------------ Markdown + LaTeX */
+function renderMarkdown(md) {
+  const math = [];
+  const keep = (tex, display) => { math.push({ tex, display }); return `@@MATH${math.length - 1}@@`; };
+  let s = md
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_, t) => keep(t, true))
+    .replace(/\\\[([\s\S]+?)\\\]/g, (_, t) => keep(t, true))
+    .replace(/\\\(([\s\S]+?)\\\)/g, (_, t) => keep(t, false))
+    .replace(/(^|[^\\$])\$([^\s$](?:[^$\n]*?[^\s$])?)\$(?!\d)/g, (_, pre, t) => pre + keep(t, false));
+  let html = marked.parse(s, { mangle: false, headerIds: false });
+  html = html.replace(/@@MATH(\d+)@@/g, (_, i) => {
+    const m = math[+i];
+    try { return katex.renderToString(m.tex, { displayMode: m.display, throwOnError: false }); }
+    catch { return esc(m.tex); }
+  });
+  return html.replace(/<script[\s\S]*?<\/script>/gi, "");
+}
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+loadCourses();
+</script>
+</body>
+</html>

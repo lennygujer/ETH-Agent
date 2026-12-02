@@ -237,7 +237,7 @@ def cmd_serve(cfg, args) -> int:
               file=sys.stderr)
     agent = _agent(cfg, args.keyword_only)
     app = create_app(cfg, agent, key)
-    print(f"ETH-Agent hört auf http://{args.host}:{args.port}/v1", file=sys.stderr)
+    print(f"ETH-Agent hört auf http://{args.host}:{args.port}/v1 (Web-App: /app)", file=sys.stderr)
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0
 

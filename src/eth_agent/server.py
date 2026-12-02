@@ -6,6 +6,7 @@ dieselbe handle()-Funktion auf wie der Terminal-Chat.
 - GET  /v1/models            -> ein Modell pro Kurs ("eth-agent" bzw. "eth-agent-<kurs>")
 - POST /v1/chat/completions  -> Antwort (Streaming mit Statuszeilen oder als Ganzes)
 - GET  /health
+- /app, /api/ui/*                -> eigene Web-App (siehe webapp.py)
 """
 
 from __future__ import annotations
@@ -257,6 +258,8 @@ def create_app(cfg: Config, agent: Agent, api_key: str | None) -> FastAPI:
         return StreamingResponse(events(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
+    from .webapp import mount_webapp
+    mount_webapp(app, cfg, agent, api_key, busy)
     return app
 
 
