@@ -8,37 +8,52 @@
 <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
 <style>
+  @font-face { font-family:"Satoshi"; src:url("/app/fonts/Satoshi-Variable.woff2") format("woff2");
+                font-weight:300 900; font-style:normal; font-display:swap; }
+  @font-face { font-family:"Satoshi"; src:url("/app/fonts/Satoshi-VariableItalic.woff2") format("woff2");
+                font-weight:300 900; font-style:italic; font-display:swap; }
+  /* Farben: nur #207bff, #4ea5ff, #f5f7fa (Abstufungen = dieselben Farben transparent).
+     Einzige Ausnahme: --ink, ein sehr dunkles #207bff-Blau für Fliesstext – #207bff selbst ist auf #f5f7fa
+     zu kontrastarm zum Lesen (3,6 : 1). */
   :root {
-    --bg:#ffffff; --side:#f7f7f5; --ink:#1d1d1b; --muted:#6f6e69; --line:#e6e4de; --soft:#efeee9; --hover:#ebeae5;
-    --accent:#1f5fbf; --accent-soft:rgba(31,95,191,.10); --frame:#e8590c; --frame-soft:rgba(232,89,12,.12);
-    --mark:#1f5fbf; --viewer:#d9d7d1; --bubble:#f0efea; --shadow:0 8px 28px rgba(0,0,0,.14);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg:#1a1a19; --side:#141413; --ink:#ecebe7; --muted:#9a9993; --line:#2f2f2c; --soft:#262624; --hover:#2a2a28;
-      --accent:#6ea0ff; --accent-soft:rgba(110,160,255,.14); --frame:#ff8a3d; --frame-soft:rgba(255,138,61,.15);
-      --mark:#6ea0ff; --viewer:#0f0f0e; --bubble:#2a2a27; --shadow:0 8px 28px rgba(0,0,0,.55);
-    }
+    --c1:#207bff; --c2:#4ea5ff; --c3:#f5f7fa;
+    --ink:#0b2b5e;
+    --bg:var(--c3);
+    --side:rgba(78,165,255,.07);
+    --muted:rgba(11,43,94,.62);
+    --line:rgba(78,165,255,.32);
+    --soft:rgba(78,165,255,.12);
+    --hover:rgba(78,165,255,.18);
+    --accent:var(--c1); --accent-soft:rgba(32,123,255,.10);
+    --frame:var(--c1); --frame-soft:rgba(32,123,255,.12);
+    --mark:var(--c2);
+    --viewer:rgba(78,165,255,.16);
+    --bubble:rgba(32,123,255,.10);
+    --shadow:0 8px 28px rgba(32,123,255,.18);
   }
   * { box-sizing:border-box; }
   html, body { height:100%; margin:0; overflow:hidden; }
-  body { background:var(--bg); color:var(--ink); font:14.5px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+  body { background:var(--bg); color:var(--ink); font:15px/1.55 "Satoshi", system-ui, -apple-system, "Segoe UI", sans-serif;
          display:grid; grid-template-columns:268px minmax(0,1fr) 0; }
   body.doc-open { grid-template-columns:268px minmax(380px,1fr) minmax(420px,48vw); }
   body.side-closed { grid-template-columns:0 minmax(0,1fr) 0; }
   body.side-closed.doc-open { grid-template-columns:0 minmax(380px,1fr) minmax(420px,52vw); }
   #side { grid-column:1; grid-row:1; } #main { grid-column:2; grid-row:1; } #doc { grid-column:3; grid-row:1; }
   button { font:inherit; color:inherit; }
-  .icon { border:0; background:none; cursor:pointer; padding:6px 8px; border-radius:8px; color:var(--muted); line-height:1; }
+  .icon { border:0; background:none; cursor:pointer; padding:6px; border-radius:8px; color:var(--muted); line-height:0; }
+  svg.i { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; display:block; }
+  #newchat svg.i { width:16px; height:16px; }
+  #plus, #sendbtn { display:flex; align-items:center; justify-content:center; padding:0; }
+  .chip button { line-height:0; } .chip svg.i { width:14px; height:14px; }
   .icon:hover { background:var(--hover); color:var(--ink); }
 
   /* ---------------- Seitenleiste ---------------- */
   #side { background:var(--side); border-right:1px solid var(--line); display:flex; flex-direction:column; min-width:0; overflow:hidden; }
   #side .top { display:flex; align-items:center; justify-content:space-between; padding:12px 10px 6px 14px; }
-  #side .brand { font-weight:700; letter-spacing:.2px; }
-  #newchat { margin:6px 10px; display:flex; align-items:center; gap:8px; padding:8px 10px; border:1px solid var(--line);
+  #side .brand { font-weight:700; letter-spacing:.2px; color:var(--c1); }
+  #newchat { margin:6px 10px; display:flex; align-items:center; gap:8px; color:var(--ink); padding:8px 10px; border:1px solid var(--line);
              border-radius:10px; background:var(--bg); cursor:pointer; font-weight:600; }
-  #newchat:hover { background:var(--hover); }
+  #newchat:hover { background:var(--hover); border-color:var(--c2); }
   #search { margin:4px 10px 8px; padding:7px 10px; border:1px solid var(--line); border-radius:9px; background:var(--bg);
             color:var(--ink); font:inherit; font-size:13px; }
   #chatlist { flex:1; overflow:auto; padding:0 6px 10px; }
@@ -49,12 +64,33 @@
   .grp.closed .item { display:none; }
   .item { display:flex; align-items:center; gap:4px; padding:6px 8px; border-radius:8px; cursor:pointer; font-size:13.5px; }
   .item:hover { background:var(--hover); }
-  .item.active { background:var(--soft); font-weight:600; }
+  .item.active { background:var(--soft); font-weight:600; color:var(--c1); }
   .item .t { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .item .acts { display:none; }
-  .item:hover .acts, .item.active .acts { display:flex; }
-  .item .acts button { border:0; background:none; cursor:pointer; color:var(--muted); padding:2px 4px; border-radius:5px; font-size:12px; }
-  .item .acts button:hover { color:var(--ink); background:var(--line); }
+  .item .more { border:0; background:none; cursor:pointer; color:var(--muted); padding:2px; border-radius:6px; line-height:0;
+                visibility:hidden; }
+  .item:hover .more, .item.active .more { visibility:visible; }
+  .item .more:hover { color:var(--ink); background:var(--line); }
+  @media (hover: none) { .item .more { visibility:visible; } }
+  .item .more svg.i { width:16px; height:16px; }
+  #itemmenu { position:fixed; z-index:60; background:var(--bg); border:1px solid var(--line); border-radius:10px;
+              box-shadow:var(--shadow); padding:4px; display:none; min-width:180px; }
+  #itemmenu button { display:block; width:100%; text-align:left; border:0; background:none; padding:7px 10px;
+                     border-radius:7px; cursor:pointer; font-size:13.5px; }
+  #itemmenu button:hover { background:var(--soft); }
+  #itemmenu button.danger { color:var(--c1); font-weight:600; }
+  .msg .lastacts { display:flex; gap:2px; margin-top:4px; }
+  .msg .lastacts button { border:0; background:none; cursor:pointer; color:var(--muted); font-size:12.5px; padding:3px 7px;
+                          border-radius:6px; }
+  .msg .lastacts button:hover { background:var(--soft); color:var(--ink); }
+  body.busy .lastacts { display:none; }
+  .msg.user .editbox { width:min(640px, 100%); border:1px solid var(--line); border-radius:14px; padding:8px; background:var(--bg); }
+  .msg.user .editbox textarea { width:100%; border:0; outline:0; resize:vertical; min-height:70px; background:transparent;
+                                color:var(--ink); font:inherit; }
+  .msg.user .editbox .btns { display:flex; justify-content:flex-end; gap:6px; }
+  .msg.user .editbox button { border:1px solid var(--line); background:var(--bg); border-radius:8px; padding:5px 12px; cursor:pointer; }
+  .msg.user .editbox button.primary { background:var(--c1); color:var(--c3); border-color:var(--c1); }
+  .msg.user .upimgs { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; margin-bottom:6px; }
+  .msg.user .upimgs img { max-height:120px; max-width:200px; border-radius:10px; border:1px solid var(--line); cursor:pointer; }
   #side .bottom { border-top:1px solid var(--line); padding:8px 14px; font-size:12px; display:flex; justify-content:space-between; }
   #side .bottom a { color:var(--muted); text-decoration:none; }
   .muted { color:var(--muted); }
@@ -70,21 +106,22 @@
   .msg.user { display:flex; flex-direction:column; align-items:flex-end; }
   .msg.user .bubble { background:var(--bubble); padding:9px 14px; border-radius:18px; max-width:85%; white-space:pre-wrap; word-wrap:break-word; }
   .msg.user .frameimg { max-width:min(420px, 85%); max-height:200px; border:1px solid var(--line); border-radius:10px;
-                        margin-bottom:6px; background:#fff; cursor:pointer; display:block; }
+                        margin-bottom:6px; background:var(--c3); cursor:pointer; display:block; }
   .msg.user .framecap { font-size:12px; color:var(--muted); margin-bottom:4px; cursor:pointer; }
   .msg.user .framecap:hover { color:var(--accent); }
   .msg.bot { line-height:1.65; }
   .msg.bot .md > :first-child { margin-top:0; }
   .msg.bot h1, .msg.bot h2, .msg.bot h3 { font-size:16px; margin:18px 0 6px; }
   .msg.bot p { margin:9px 0; }
+  .msg.bot pre, .msg.bot code { font-family:ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
   .msg.bot pre { background:var(--soft); padding:10px; border-radius:8px; overflow:auto; font-size:13px; }
   .msg.bot code { background:var(--soft); padding:1px 5px; border-radius:5px; font-size:13px; }
   .msg.bot pre code { background:none; padding:0; }
   .msg.bot table { border-collapse:collapse; margin:10px 0; font-size:13.5px; display:block; overflow-x:auto; }
   .msg.bot th, .msg.bot td { border:1px solid var(--line); padding:5px 9px; text-align:left; }
   .msg.bot .katex-display { overflow-x:auto; overflow-y:hidden; padding:2px 0; }
-  .msg.bot .mermaid { background:#fff; border-radius:8px; padding:8px; overflow:auto; }
-  .msg.err .md { color:#c0392b; }
+  .msg.bot .mermaid { background:var(--c3); border-radius:8px; padding:8px; overflow:auto; }
+  .msg.err .md { color:var(--c1); font-weight:600; border-left:3px solid var(--c1); padding-left:10px; }
   .sources { margin-top:10px; font-size:12.5px; }
   .sources a { color:var(--accent); cursor:pointer; text-decoration:none; display:block; }
   .sources a:hover { text-decoration:underline; }
@@ -106,12 +143,12 @@
   /* ---------------- Eingabe ---------------- */
   #composer { padding:6px 0 14px; }
   #composer .box { border:1px solid var(--line); border-radius:20px; background:var(--bg); padding:8px;
-                   box-shadow:0 1px 6px rgba(0,0,0,.05); }
+                   box-shadow:0 1px 6px rgba(32,123,255,.08); }
   #attach { display:flex; flex-wrap:wrap; gap:8px; padding:2px 4px 6px; }
   #attach:empty { display:none; }
   .chip { display:flex; align-items:center; gap:8px; border:1px solid var(--line); border-radius:12px; padding:4px 6px 4px 4px;
           background:var(--side); font-size:12.5px; max-width:100%; }
-  .chip img { height:40px; max-width:120px; object-fit:cover; border-radius:7px; background:#fff; border:1px solid var(--line); cursor:pointer; }
+  .chip img { height:40px; max-width:120px; object-fit:cover; border-radius:7px; background:var(--c3); border:1px solid var(--line); cursor:pointer; }
   .chip .lbl { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; }
   .chip .lbl small { display:block; color:var(--muted); }
   .chip button { border:0; background:none; cursor:pointer; color:var(--muted); padding:2px 5px; border-radius:6px; }
@@ -119,7 +156,7 @@
   #quick { display:flex; flex-wrap:wrap; gap:6px; padding:0 4px 6px; }
   #quick:empty { display:none; }
   #quick button { border:1px solid var(--line); background:var(--bg); border-radius:16px; padding:4px 11px; cursor:pointer; font-size:13px; }
-  #quick button:first-child { border-color:var(--frame); color:var(--frame); font-weight:600; }
+  #quick button:first-child { border-color:var(--c1); background:var(--c1); color:var(--c3); font-weight:600; }
   #quick button:hover { background:var(--soft); }
   .row { display:flex; align-items:flex-end; gap:6px; }
   #plus { width:36px; height:36px; border-radius:50%; border:1px solid var(--line); background:var(--bg); cursor:pointer;
@@ -127,7 +164,7 @@
   #plus:hover { background:var(--soft); color:var(--ink); }
   #input { flex:1; resize:none; border:0; outline:0; background:transparent; color:var(--ink); font:inherit; padding:7px 4px;
            max-height:220px; min-height:36px; height:36px; }
-  #sendbtn { width:36px; height:36px; border-radius:50%; border:0; background:var(--ink); color:var(--bg); cursor:pointer;
+  #sendbtn { width:36px; height:36px; border-radius:50%; border:0; background:var(--c1); color:var(--c3); cursor:pointer;
              font-size:17px; flex:none; }
   #sendbtn:disabled { opacity:.3; cursor:default; }
   #menu { position:absolute; z-index:40; background:var(--bg); border:1px solid var(--line); border-radius:12px;
@@ -139,7 +176,7 @@
   .hint { text-align:center; color:var(--muted); font-size:11.5px; margin-top:6px; }
 
   /* ---------------- Dokument-Auswahl ---------------- */
-  #picker { position:fixed; inset:0; background:rgba(0,0,0,.35); z-index:50; display:none; align-items:center; justify-content:center; }
+  #picker { position:fixed; inset:0; background:rgba(11,43,94,.35); z-index:50; display:none; align-items:center; justify-content:center; }
   #picker .dlg { background:var(--bg); border-radius:16px; width:min(560px, 94vw); max-height:80vh; display:flex; flex-direction:column;
                  box-shadow:var(--shadow); overflow:hidden; }
   #picker header { display:flex; align-items:center; gap:8px; padding:12px 14px; border-bottom:1px solid var(--line); }
@@ -166,14 +203,14 @@
   #dochint { background:var(--frame-soft); color:var(--frame); font-size:12.5px; padding:6px 12px; text-align:center; }
   #viewer { flex:1; overflow:auto; padding:16px 0 40px; position:relative; }
   #pages { display:flex; flex-direction:column; align-items:center; gap:12px; }
-  .page { position:relative; background:#fff; box-shadow:0 1px 4px rgba(0,0,0,.25); }
+  .page { position:relative; background:var(--c3); box-shadow:0 1px 4px rgba(32,123,255,.25); }
   .page canvas { display:block; width:100%; height:100%; }
   .page .overlay { position:absolute; inset:0; }
   body.frame-mode .page .overlay { cursor:crosshair; touch-action:none; }
   .sel { position:absolute; border:2px solid var(--frame); background:var(--frame-soft); border-radius:3px; pointer-events:none; }
-  .mark { position:absolute; border:1.5px dashed var(--mark); border-radius:3px; background:rgba(31,95,191,.05); cursor:pointer; }
+  .mark { position:absolute; border:1.5px dashed var(--mark); border-radius:3px; background:rgba(78,165,255,.06); cursor:pointer; }
   .mark.mine { border:2px solid var(--frame); background:var(--frame-soft); }
-  .mark .tag { position:absolute; top:-1px; left:-1px; transform:translateY(-100%); background:var(--mark); color:#fff;
+  .mark .tag { position:absolute; top:-1px; left:-1px; transform:translateY(-100%); background:var(--mark); color:var(--c3);
                font-size:10.5px; padding:1px 6px; border-radius:4px 4px 0 0; max-width:220px; overflow:hidden;
                text-overflow:ellipsis; white-space:nowrap; opacity:0; transition:opacity .15s; pointer-events:none; }
   .mark.mine .tag { background:var(--frame); }
@@ -193,8 +230,8 @@
 <body>
 
 <aside id="side">
-  <div class="top"><span class="brand">ETH-Agent</span><button class="icon" id="sideClose" title="Seitenleiste ausblenden">⟨</button></div>
-  <button id="newchat">✎ Neuer Chat</button>
+  <div class="top"><span class="brand">ETH-Agent</span><button class="icon" id="sideClose" title="Seitenleiste ausblenden" data-icon="sidebar"></button></div>
+  <button id="newchat"><span data-icon="edit"></span>Neuer Chat</button>
   <input id="search" placeholder="Chats durchsuchen …" autocomplete="off">
   <div id="chatlist"></div>
   <div class="bottom"><span class="muted" id="count"></span><a href="/app/logout">Abmelden</a></div>
@@ -202,21 +239,21 @@
 
 <section id="main">
   <div id="chathead">
-    <button class="icon" id="sideOpen" title="Seitenleiste">☰</button>
+    <button class="icon" id="sideOpen" title="Seitenleiste" data-icon="menu"></button>
     <div id="chattitle"></div>
     <span class="badge" id="coursebadge" style="display:none"></span>
     <span style="flex:1"></span>
-    <button class="icon" id="docToggle" title="Dokument ein/aus" style="display:none">📄</button>
+    <button class="tb" id="docToggle" title="Dokument ein/aus" style="display:none">Dokument</button>
   </div>
   <div id="messages">
     <div id="empty">
       <h2>Woran arbeitest du?</h2>
-      <div class="muted">Frag einfach – oder hol dir mit <b>＋</b> einen Ausschnitt aus deinen Unterlagen.</div>
+      <div class="muted">Frag einfach – oder hol dir über den Knopf links in der Eingabe einen Ausschnitt aus deinen Unterlagen.</div>
       <div class="cards">
-        <div class="card" data-do="picker"><b>📄 Ausschnitt erklären</b><span class="muted">Dokument öffnen, Rahmen ziehen</span></div>
-        <div class="card" data-do="text" data-text="/kurse"><b>📚 Fächer</b><span class="muted">Alle Fächer und Kürzel</span></div>
-        <div class="card" data-do="text" data-text="/lernkarte"><b>🗺 Lernkarte</b><span class="muted">Was sitzt, was wackelt</span></div>
-        <div class="card" data-do="text" data-text="/help"><b>❔ Befehle</b><span class="muted">/check, /learn, /diagnose …</span></div>
+        <div class="card" data-do="picker"><b>Ausschnitt erklären</b><span class="muted">Dokument öffnen, Rahmen ziehen</span></div>
+        <div class="card" data-do="text" data-text="/kurse"><b>Fächer</b><span class="muted">Alle Fächer und Kürzel</span></div>
+        <div class="card" data-do="text" data-text="/lernkarte"><b>Lernkarte</b><span class="muted">Was sitzt, was wackelt</span></div>
+        <div class="card" data-do="text" data-text="/help"><b>Befehle</b><span class="muted">/check, /learn, /diagnose …</span></div>
       </div>
     </div>
     <div class="col" id="thread"></div>
@@ -227,18 +264,18 @@
         <div id="attach"></div>
         <div id="quick"></div>
         <div class="row">
-          <button id="plus" title="Ausschnitt aus Dokument oder Bild anhängen">＋</button>
+          <button id="plus" title="Ausschnitt aus Dokument oder Bild anhängen" data-icon="plus"></button>
           <textarea id="input" rows="1" placeholder="Nachricht an den ETH-Agent …"></textarea>
-          <button id="sendbtn" title="Senden" disabled>↑</button>
+          <button id="sendbtn" title="Senden" disabled data-icon="up"></button>
         </div>
       </div>
       <div class="hint">Enter senden · Shift+Enter neue Zeile · Fach wechseln mit /physik, /analysis …</div>
     </div>
   </div>
   <div id="menu">
-    <button data-do="picker"><span>📄</span><span>Ausschnitt aus Dokument<small>Datei wählen, Rahmen ziehen</small></span></button>
-    <button data-do="current" id="menuCurrent" style="display:none"><span>▭</span><span>Neuer Rahmen im offenen Dokument<small id="menuCurrentName"></small></span></button>
-    <button data-do="image"><span>🖼</span><span>Bild anhängen<small>z. B. Foto deines Lösungswegs für /check</small></span></button>
+    <button data-do="picker"><span>Ausschnitt aus Dokument<small>Datei wählen, Rahmen ziehen</small></span></button>
+    <button data-do="current" id="menuCurrent" style="display:none"><span>Neuer Rahmen im offenen Dokument<small id="menuCurrentName"></small></span></button>
+    <button data-do="image"><span>Bild anhängen<small>z. B. Foto deines Lösungswegs für /check</small></span></button>
   </div>
   <input type="file" id="fileinput" accept="image/*" multiple hidden>
 </section>
@@ -250,9 +287,9 @@
     <button class="tb wide" id="zFit" title="An Breite anpassen">Breite</button>
     <button class="tb wide" id="zIn" title="Vergrössern">+</button>
     <span id="pageinfo"></span>
-    <button class="tb on" id="frameBtn" title="Rahmen ziehen ein/aus (Taste R)">▭ Rahmen</button>
+    <button class="tb on" id="frameBtn" title="Rahmen ziehen ein/aus (Taste R)">Rahmen</button>
     <button class="tb" id="otherDoc" title="Andere Datei">Datei …</button>
-    <button class="icon" id="docClose" title="Schliessen">✕</button>
+    <button class="icon" id="docClose" title="Schliessen" data-icon="x"></button>
   </div>
   <div id="dochint">Ziehe einen Rahmen um die Stelle, die du nicht verstehst.</div>
   <div id="viewer"><div id="pages"></div></div>
@@ -260,7 +297,7 @@
 
 <div id="picker">
   <div class="dlg">
-    <header><b>Dokument wählen</b><button class="icon" id="pickerClose">✕</button></header>
+    <header><b>Dokument wählen</b><button class="icon" id="pickerClose" title="Schliessen" data-icon="x"></button></header>
     <input id="pfilter" placeholder="Datei suchen …" autocomplete="off">
     <div id="plist"></div>
   </div>
@@ -276,6 +313,17 @@ const store = {
   get(k) { try { return JSON.parse(localStorage.getItem("eth-agent:" + k)); } catch { return null; } },
   set(k, v) { try { localStorage.setItem("eth-agent:" + k, JSON.stringify(v)); } catch {} },
 };
+const ICON = {
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  sidebar: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  up: '<path d="M12 19V6M6.5 11.5L12 6l5.5 5.5"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
+  more: '<circle cx="5.5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.3" fill="currentColor" stroke="none"/>',
+};
+const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
+document.querySelectorAll("[data-icon]").forEach(el => el.insertAdjacentHTML("afterbegin", icon(el.dataset.icon)));
 const ACTIONS = [["erklaeren", "Versteh ich nicht"], ["schritte", "Schritt für Schritt"],
                  ["intuition", "Intuition"], ["beispiel", "Beispiel"]];
 
@@ -331,12 +379,9 @@ function renderChats() {
       const it = document.createElement("div");
       it.className = "item" + (S.chat && S.chat.id === c.id ? " active" : "");
       it.title = c.title;
-      it.innerHTML = `<span class="t">${esc(c.title)}</span><span class="acts"><button title="Titel neu erzeugen">↻</button><button title="Umbenennen">✎</button><button title="Löschen">🗑</button></span>`;
+      it.innerHTML = `<span class="t">${esc(c.title)}</span><button class="more" title="Optionen">${icon("more")}</button>`;
       it.onclick = () => openChat(c.id);
-      const [regen, ren, del] = it.querySelectorAll(".acts button");
-      regen.onclick = (e) => { e.stopPropagation(); regenTitle(c, it); };
-      ren.onclick = (e) => { e.stopPropagation(); renameChat(c); };
-      del.onclick = (e) => { e.stopPropagation(); deleteChat(c); };
+      it.querySelector(".more").onclick = (e) => { e.stopPropagation(); openItemMenu(e.currentTarget, c, it); };
       el.appendChild(it);
     }
     box.appendChild(el);
@@ -352,6 +397,25 @@ async function renameChat(c) {
   if (S.chat && S.chat.id === c.id) { S.chat.title = t.trim(); renderHead(); }
   loadChats();
 }
+const itemMenu = document.createElement("div");
+itemMenu.id = "itemmenu";
+document.body.appendChild(itemMenu);
+function openItemMenu(btn, c, it) {
+  itemMenu.innerHTML = "";
+  const add = (label, fn, cls = "") => {
+    const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls;
+    b.onclick = (e) => { e.stopPropagation(); itemMenu.style.display = "none"; fn(); };
+    itemMenu.appendChild(b);
+  };
+  add("Titel neu erzeugen", () => regenTitle(c, it));
+  add("Umbenennen", () => renameChat(c));
+  add("Löschen", () => deleteChat(c), "danger");
+  const r = btn.getBoundingClientRect();
+  itemMenu.style.display = "block";
+  itemMenu.style.left = Math.min(r.left, innerWidth - itemMenu.offsetWidth - 8) + "px";
+  itemMenu.style.top = Math.min(r.bottom + 4, innerHeight - itemMenu.offsetHeight - 8) + "px";
+}
+document.addEventListener("click", () => { itemMenu.style.display = "none"; });
 async function regenTitle(c, el) {
   const t = el.querySelector(".t");
   t.textContent = "Titel wird erzeugt …";
@@ -396,12 +460,13 @@ async function openChat(id) {
   $("#thread").innerHTML = "";
   let lastFrame = null;
   for (const m of data.messages) {
-    if (m.role === "user") { addUser(m.text, m.frame, (m.meta && m.meta.images) || 0); if (m.frame) lastFrame = m.frame; }
+    if (m.role === "user") { addUser(m); if (m.frame) lastFrame = m.frame; }
     else addBot(m);
   }
   clearAttachments();
   if (lastFrame) setFrame(lastFrame, true);          // Nachfragen beziehen sich weiter auf diesen Rahmen
   renderHead(); renderChats(); paintMarks();
+  updateLastActions();
   scrollDown(true);
   if (mobile()) closeSide();
 }
@@ -419,22 +484,38 @@ function cropUrl(f) {
 }
 function fileName(p) { return p.split("/").pop(); }
 
-function addUser(text, frame, nImages) {
+function addUser(m) {
   $("#empty").style.display = "none";
   const d = document.createElement("div");
   d.className = "msg user";
+  d.dataset.q = (m.meta && m.meta.question != null) ? m.meta.question : (m.text || "");
+  const frame = m.frame;
   if (frame) {
     const cap = document.createElement("div");
     cap.className = "framecap";
-    cap.textContent = `▭ ${fileName(frame.path)} · S. ${frame.page}`;
+    cap.textContent = `Ausschnitt: ${fileName(frame.path)}, S. ${frame.page}`;
     cap.onclick = () => showFrame(frame);
     const img = document.createElement("img");
     img.className = "frameimg"; img.loading = "lazy"; img.src = cropUrl(frame); img.alt = "Ausschnitt";
     img.onclick = () => showFrame(frame);
     d.append(cap, img);
   }
-  if (nImages) { const c = document.createElement("div"); c.className = "framecap"; c.textContent = `🖼 ${nImages} Bild${nImages > 1 ? "er" : ""}`; d.appendChild(c); }
-  if (text) { const b = document.createElement("div"); b.className = "bubble"; b.textContent = text; d.appendChild(b); }
+  const files = (m.meta && m.meta.files) || [];
+  if (files.length && S.chat) {
+    const box = document.createElement("div"); box.className = "upimgs";
+    for (const n of files) {
+      const img = document.createElement("img");
+      img.loading = "lazy"; img.alt = "Bild"; img.src = `/api/ui/chats/${S.chat.id}/files/${n}`;
+      img.onclick = () => window.open(img.src, "_blank");
+      box.appendChild(img);
+    }
+    d.appendChild(box);
+  } else if (m.localImages && m.localImages.length) {
+    const box = document.createElement("div"); box.className = "upimgs";
+    m.localImages.forEach(u => { const img = document.createElement("img"); img.src = u; img.alt = "Bild"; box.appendChild(img); });
+    d.appendChild(box);
+  }
+  if (m.text) { const b = document.createElement("div"); b.className = "bubble"; b.textContent = m.text; d.appendChild(b); }
   $("#thread").appendChild(d);
   return d;
 }
@@ -446,7 +527,7 @@ function addBot(m) {
   if (status.length) {
     const st = document.createElement("details");
     st.className = "status";
-    st.innerHTML = `<summary>▸ Arbeitsschritte (${status.length})</summary><div class="lines"></div>`;
+    st.innerHTML = `<summary>Arbeitsschritte (${status.length})</summary><div class="lines"></div>`;
     status.forEach(s => { const x = document.createElement("div"); x.textContent = "· " + s; st.querySelector(".lines").appendChild(x); });
     d.appendChild(st);
   }
@@ -487,20 +568,26 @@ input.addEventListener("keydown", (e) => {
 $("#sendbtn").onclick = () => send();
 function updateSend() { $("#sendbtn").disabled = S.busy || !(input.value.trim() || (S.frame && !S.frame.sticky) || S.images.length); }
 
-async function send(action) {
+async function send(action, opts = {}) {
   if (S.busy) return;
-  const text = input.value.trim();
-  const frame = S.frame;
-  if (!text && !action && !(frame && !frame.sticky) && !S.images.length) return;
+  const mode = opts.mode || "";
+  let text = mode ? (opts.text || "") : input.value.trim();
+  const frame = mode ? null : S.frame;
+  if (!mode && !text && !action && !(frame && !frame.sticky) && !S.images.length) return;
   if (frame && !text && !action) action = "erklaeren";
-  S.busy = true; updateSend();
-  const images = S.images.map(i => i.url);
-  const label = text || (action ? (ACTIONS.find(a => a[0] === action) || [, action])[1] : "");
+  S.busy = true; document.body.classList.add("busy"); updateSend();
+  const images = mode ? [] : S.images.map(i => i.url);
   const f = frame ? { course: frame.course, path: frame.path, page: frame.page, rect: frame.rect } : null;
-  addUser(label, f && !frame.sticky ? f : null, images.length);
-  input.value = ""; autosize();
-  S.images = []; if (frame) frame.sticky = true;
-  renderAttachments();
+  let optimistic = null;
+  if (mode) {
+    dropFromLastUser();                 // letzte Frage + Antwort verschwinden, der Server schickt sie neu
+  } else {
+    const label = text || (action ? (ACTIONS.find(a => a[0] === action) || [, action])[1] : "");
+    optimistic = addUser({ text: label, frame: f && !frame.sticky ? f : null, localImages: images });
+    input.value = ""; autosize();
+    S.images = []; if (frame) frame.sticky = true;
+    renderAttachments();
+  }
   scrollDown(true);
 
   const st = document.createElement("details");
@@ -510,9 +597,10 @@ async function send(action) {
   $("#thread").appendChild(holder);
   scrollDown(true);
 
-  const body = { chat_id: S.chat ? S.chat.id : null, text, images, frame: f,
-                 action: f ? (action || (text ? "frage" : "erklaeren")) : undefined };
-  let answer = null, error = null;
+  const body = mode ? { chat_id: S.chat.id, mode, text }
+                    : { chat_id: S.chat ? S.chat.id : null, text, images, frame: f,
+                        action: f ? (action || (text ? "frage" : "erklaeren")) : undefined };
+  let answer = null, error = null, userMsg = null;
   const lines = [];
   try {
     const r = await api("/api/ui/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -527,9 +615,16 @@ async function send(action) {
         const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
         if (!line) continue;
         const ev = JSON.parse(line);
-        if (ev.type === "chat") {
+        if (ev.type === "user") {
+          userMsg = ev;
+        } else if (ev.type === "chat") {
           S.chat = ev; renderHead();
           history.replaceState(null, "", "#chat=" + ev.id);
+          if (userMsg) {                // Nachricht so anzeigen, wie sie gespeichert ist (Bilder, Rahmen)
+            const el = addUser(userMsg);
+            if (optimistic) optimistic.replaceWith(el); else holder.before(el);
+            optimistic = el; userMsg = null;
+          }
           loadChats();
         } else if (ev.type === "status") {
           lines.push(ev.text);
@@ -538,21 +633,68 @@ async function send(action) {
           scrollDown();
         } else if (ev.type === "answer") {
           answer = ev;
-          holder.remove();
-          addBot(ev);
+          const el = addBot(ev);
+          holder.replaceWith(el);
           scrollDown();
         } else if (ev.type === "error") error = ev.text;
       }
     }
   } catch (e) { error = e.message; }
   if (!answer) {
-    holder.remove();
     const d = addBot({ text: error || "Keine Antwort erhalten.", meta: { status: lines } });
     d.classList.add("err");
+    holder.replaceWith(d);
   }
-  S.busy = false; updateSend();
+  S.busy = false; document.body.classList.remove("busy"); updateSend();
+  updateLastActions();
   if (f) refreshMarks();
   scrollDown();
+}
+
+/* Nur beim letzten Prompt: Bearbeiten (unter der Frage) und Neu generieren (unter der Antwort) */
+function lastUserEl() { const u = $("#thread").querySelectorAll(".msg.user"); return u[u.length - 1] || null; }
+function dropFromLastUser() {
+  const u = lastUserEl(); if (!u) return;
+  let n = u; while (n) { const next = n.nextElementSibling; n.remove(); n = next; }
+}
+function updateLastActions() {
+  document.querySelectorAll(".lastacts").forEach(x => x.remove());
+  const u = lastUserEl();
+  if (!u || !S.chat) return;
+  const ua = document.createElement("div"); ua.className = "lastacts";
+  const eb = document.createElement("button"); eb.textContent = "Bearbeiten"; eb.onclick = () => startEdit(u);
+  ua.appendChild(eb); u.appendChild(ua);
+  let bot = u.nextElementSibling;
+  while (bot && !bot.classList.contains("bot")) bot = bot.nextElementSibling;
+  const ba = document.createElement("div"); ba.className = "lastacts";
+  const rb = document.createElement("button"); rb.textContent = "Neu generieren";
+  rb.onclick = () => send(null, { mode: "regenerate" });
+  ba.appendChild(rb);
+  (bot || u).appendChild(ba);
+}
+function startEdit(u) {
+  if (S.busy) return;
+  const box = document.createElement("div"); box.className = "editbox";
+  box.innerHTML = '<textarea></textarea><div class="btns"><button>Abbrechen</button><button class="primary">Senden</button></div>';
+  const ta = box.querySelector("textarea");
+  ta.value = u.dataset.q || "";
+  const hidden = [...u.children];
+  hidden.forEach(c => { if (!c.classList.contains("frameimg") && !c.classList.contains("framecap") && !c.classList.contains("upimgs")) c.style.display = "none"; });
+  u.appendChild(box);
+  ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  const cancel = () => { box.remove(); hidden.forEach(c => c.style.display = ""); };
+  const [cb, sb] = box.querySelectorAll("button");
+  cb.onclick = cancel;
+  sb.onclick = () => {
+    const t = ta.value.trim();
+    const hasFrame = !!u.querySelector(".frameimg"), hasImg = !!u.querySelector(".upimgs");
+    if (!t && !hasFrame && !hasImg) return;
+    send(null, { mode: "edit", text: t });
+  };
+  ta.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sb.click(); }
+    if (e.key === "Escape") cancel();
+  });
 }
 
 /* ================================================================ Anhänge */
@@ -570,7 +712,7 @@ function renderAttachments() {
   if (S.frame) {
     const f = S.frame;
     const c = document.createElement("div"); c.className = "chip";
-    c.innerHTML = `<img src="${cropUrl(f)}" alt=""><span class="lbl">${f.sticky ? "bezieht sich auf" : "Ausschnitt"}<small>${esc(fileName(f.path))} · S. ${f.page}</small></span><button title="Entfernen">✕</button>`;
+    c.innerHTML = `<img src="${cropUrl(f)}" alt=""><span class="lbl">${f.sticky ? "bezieht sich auf" : "Ausschnitt"}<small>${esc(fileName(f.path))} · S. ${f.page}</small></span><button title="Entfernen">${icon("x")}</button>`;
     c.querySelector(".lbl").onclick = () => showFrame(f);
     c.querySelector("img").onclick = () => showFrame(f);
     c.querySelector("button").onclick = () => { S.frame = null; renderAttachments(); updateSend(); };
@@ -586,7 +728,7 @@ function renderAttachments() {
   }
   S.images.forEach((im, i) => {
     const c = document.createElement("div"); c.className = "chip";
-    c.innerHTML = `<img src="${im.url}" alt=""><span class="lbl">${esc(im.name)}</span><button title="Entfernen">✕</button>`;
+    c.innerHTML = `<img src="${im.url}" alt=""><span class="lbl">${esc(im.name)}</span><button title="Entfernen">${icon("x")}</button>`;
     c.querySelector("button").onclick = () => { S.images.splice(i, 1); renderAttachments(); updateSend(); };
     box.appendChild(c);
   });
@@ -884,7 +1026,10 @@ async function renderMermaid(root) {
   try {
     if (!mermaidMod) {
       mermaidMod = (await import("https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.esm.min.mjs")).default;
-      mermaidMod.initialize({ startOnLoad: false, theme: "default", securityLevel: "strict" });
+      mermaidMod.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", themeVariables: {
+        fontFamily: "Satoshi, system-ui, sans-serif", background: "#f5f7fa", primaryColor: "#f5f7fa",
+        primaryBorderColor: "#207bff", primaryTextColor: "#0b2b5e", lineColor: "#4ea5ff",
+        secondaryColor: "#f5f7fa", tertiaryColor: "#f5f7fa" } });
     }
     for (const b of blocks) {
       const div = document.createElement("div"); div.className = "mermaid"; div.textContent = b.textContent;

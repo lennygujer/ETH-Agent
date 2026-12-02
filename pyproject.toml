@@ -35,7 +35,7 @@ eth-agent = "eth_agent.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-eth_agent = ["web/*"]
+eth_agent = ["web/*", "web/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

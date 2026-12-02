@@ -16,7 +16,9 @@ Daten
 - PATCH  /api/ui/chats/{id}            -> umbenennen {title}
 - DELETE /api/ui/chats/{id}            -> löschen
 - POST   /api/ui/send                  -> Nachricht senden, Antwort als NDJSON-Stream
-                                          (chat / title / status / answer / error / done)
+                                          (user / chat / status / answer / error / done);
+                                          mode=edit|regenerate ersetzt die LETZTE Nachricht des Chats
+- GET    /api/ui/chats/{id}/files/{n}  -> angehängtes Bild
 - POST   /api/ui/explain               -> Ausschnitt erklären ohne Speichern (erster Prototyp)
 
 Zugriff: Tailscale-Login aus `web_users` (Header von `tailscale serve`) ODER gültiges Login-Cookie.
@@ -34,7 +36,6 @@ import queue
 import re
 import secrets
 import shutil
-import tempfile
 import threading
 from pathlib import Path
 from typing import Callable, Iterator
@@ -48,6 +49,7 @@ from .agent.routing import SKILLS
 from .config import Config, semester_key
 
 WEB_DIR = Path(__file__).parent / "web"
+FONTS = {"Satoshi-Variable.woff2", "Satoshi-VariableItalic.woff2"}
 COOKIE = "eth_agent_web"
 COOKIE_DAYS = 30
 TS_HEADER = "tailscale-user-login"
@@ -103,7 +105,13 @@ def course_switched_in(history: list[Turn]) -> bool:
     return False
 
 
-def save_images(urls: list, tmp: Path) -> list[str]:
+_FILE_NAME = re.compile(r"^[0-9a-f]{32}\.(png|jpg|webp|gif)$")
+
+
+def save_images(urls: list, folder: Path) -> list[str]:
+    """Angehängte Bilder (data:-URLs) im Ordner des Chats speichern; gibt die Dateinamen zurück.
+    Gespeichert, damit „Neu generieren“ und „Bearbeiten“ (z. B. bei /check) das Foto wieder mitschicken."""
+    import uuid
     out = []
     for url in (urls or [])[:MAX_IMAGES]:
         m = _DATA_URL.match(str(url))
@@ -116,9 +124,10 @@ def save_images(urls: list, tmp: Path) -> list[str]:
         if not data or len(data) > MAX_IMAGE_BYTES:
             continue
         ext = "jpg" if m.group(1) in {"jpg", "jpeg"} else m.group(1)
-        p = tmp / f"bild_{len(out) + 1}.{ext}"
-        p.write_bytes(data)
-        out.append(str(p))
+        folder.mkdir(parents=True, exist_ok=True)
+        name = f"{uuid.uuid4().hex}.{ext}"
+        (folder / name).write_bytes(data)
+        out.append(name)
     return out
 
 
@@ -204,6 +213,9 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
             raise HTTPException(404, "Unbekanntes Fach")
         return c
 
+    def files_dir(chat_id: str) -> Path:
+        return cfg.data_dir / "chat_files" / chat_id
+
     def chat_json(c: dict) -> dict:
         course = cfg.courses.get(c["course"] or "")
         return {"id": c["id"], "title": c["title"] or "Neuer Chat", "course": c["course"],
@@ -217,6 +229,14 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
             return RedirectResponse("/app/login", status_code=303)
         return HTMLResponse((WEB_DIR / "index.html").read_text(encoding="utf-8"),
                             headers={"Cache-Control": "no-store"})
+
+    @app.get("/app/fonts/{name}")
+    def font(name: str):
+        # Schrift Satoshi (ITF Free Font License, selbst gehostet). Ohne Login, die Anmeldeseite braucht sie auch.
+        if name not in FONTS:
+            raise HTTPException(404, "Nicht gefunden")
+        return FileResponse(WEB_DIR / "fonts" / name, media_type="font/woff2",
+                            headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
     @app.get("/app/login", response_class=HTMLResponse)
     def login_page(error: str = ""):
@@ -329,51 +349,98 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
     def delete_chat(chat_id: str) -> dict:
         if not chats.delete(chat_id):
             raise HTTPException(404, "Chat nicht gefunden")
+        shutil.rmtree(files_dir(chat_id), ignore_errors=True)
         return {"ok": True}
+
+    @app.get("/api/ui/chats/{chat_id}/files/{name}", dependencies=[Depends(require)])
+    def chat_file(chat_id: str, name: str):
+        if chats.get(chat_id) is None or not _FILE_NAME.match(name):
+            raise HTTPException(404, "Datei nicht gefunden")
+        p = files_dir(chat_id) / name
+        if not p.is_file():
+            raise HTTPException(404, "Datei nicht gefunden")
+        return FileResponse(p, headers={"Cache-Control": "private, max-age=86400"})
 
     @app.post("/api/ui/send", dependencies=[Depends(require)])
     def send(body: dict):
+        """Neue Nachricht – oder mit mode="edit" / "regenerate" die letzte Nachricht des Chats ersetzen bzw.
+        neu beantworten. Nur die letzte: alles danach wird gelöscht und neu erzeugt."""
+        mode = str(body.get("mode") or "")
+        if mode not in {"", "edit", "regenerate"}:
+            raise HTTPException(400, "Unbekannter Modus")
         text = str(body.get("text") or "").strip()[:20000]
-        frame = _parse_frame(cfg, body.get("frame"))
-        action = str(body.get("action") or ("frage" if text else "erklaeren"))
-        if action not in ACTIONS:
-            action = "erklaeren"
-        image_urls = body.get("images") or []
-        if not text and not frame and not image_urls:
-            raise HTTPException(400, "Leere Nachricht")
         chat_id = str(body.get("chat_id") or "")
         if chat_id and chats.get(chat_id) is None:
             raise HTTPException(404, "Chat nicht gefunden")
+        image_urls = body.get("images") or []
+        reuse_files: list[str] = []
+        last = None
+        if mode:
+            if not chat_id:
+                raise HTTPException(400, "Chat fehlt")
+            last = chats.last_user(chat_id)
+            if last is None:
+                raise HTTPException(400, "Keine Nachricht zum Bearbeiten")
+            lmeta = last["meta"] or {}
+            frame = last["frame"]
+            reuse_files = list(lmeta.get("files") or [])
+            image_urls = []
+            old_q = lmeta.get("question")
+            if old_q is None:   # ältere Nachrichten: Aktion ohne eigene Frage steht als Beschriftung im Text
+                old_q = "" if frame and last["action"] in ACTIONS and last["text"] == ACTIONS[last["action"]][0] \
+                    else last["text"]
+            if mode == "regenerate":
+                text, action = old_q, last["action"] or "erklaeren"
+            else:
+                if not text and not frame and not reuse_files:
+                    raise HTTPException(400, "Leere Nachricht")
+                action = "frage" if text else (last["action"] or "erklaeren")
+        else:
+            frame = _parse_frame(cfg, body.get("frame"))
+            action = str(body.get("action") or ("frage" if text else "erklaeren"))
+            if not text and not frame and not image_urls:
+                raise HTTPException(400, "Leere Nachricht")
+        if action not in ACTIONS:
+            action = "erklaeren"
 
         def work(emit) -> None:
-            nonlocal chat_id
-            tmp = Path(tempfile.mkdtemp(prefix="eth-agent-web-"))
+            if not busy.acquire(blocking=False):
+                emit("status", "Warte auf die vorherige Anfrage …")
+                busy.acquire()
             try:
-                if not busy.acquire(blocking=False):
-                    emit("status", "Warte auf die vorherige Anfrage …")
-                    busy.acquire()
-                try:
-                    _turn(emit, tmp)
-                finally:
-                    busy.release()
+                _turn(emit)
             finally:
-                shutil.rmtree(tmp, ignore_errors=True)
+                busy.release()
 
-        def _turn(emit, tmp: Path) -> None:
+        def _turn(emit) -> None:
             nonlocal chat_id
             new = not chat_id
             if new:
                 chat_id = chats.create(course=frame["course"] if frame else None)
-            history = chats.history(chat_id)
-            images = save_images(image_urls, tmp)
+            if last is not None:
+                first_user = next((m for m in chats.messages(chat_id) if m["role"] == "user"), None)
+                first = bool(first_user) and first_user["id"] == last["id"]
+                chats.delete_from(chat_id, last["id"])
+                if mode == "edit" and first and (chats.get(chat_id) or {}).get("title_auto"):
+                    chats.reset_title(chat_id)     # erste Frage geändert -> Titel passt nicht mehr
+            folder = files_dir(chat_id)
+            names = reuse_files or save_images(image_urls, folder)
+            images = [str(folder / n) for n in names if (folder / n).is_file()]
             shown = text or (ACTIONS[action][0] if frame else "")
-            chats.add_message(chat_id, "user", shown, frame=frame, action=action if frame else None,
-                              meta={"images": len(images)} if images else None)
-            if new:
+            meta = {"question": text}
+            if names:
+                meta.update(images=len(names), files=names)
+            umid = chats.add_message(chat_id, "user", shown, frame=frame, action=action if frame else None, meta=meta)
+            emit("user", {"id": umid, "text": shown, "frame": frame, "meta": meta})
+            if new or (mode == "edit" and (chats.get(chat_id) or {}).get("title_auto") and
+                       not (chats.get(chat_id) or {}).get("title_llm")):
                 fname = Path(frame["path"]).name if frame else None
                 chats.set_title(chat_id, simple_title(text, file_name=fname, page=frame["page"] if frame else None,
                                                       action_label=ACTIONS[action][0] if frame else ""), auto=True)
             emit("chat", chat_json(chats.get(chat_id)))
+            history = chats.history(chat_id)[:-1]       # ohne die eben gespeicherte Nachricht
+            if mode and names and not images:
+                emit("status", "Angehängte Bilder sind nicht mehr vorhanden – ohne Bild")
 
             status: list[str] = []
 

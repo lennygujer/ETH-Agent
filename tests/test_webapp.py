@@ -149,3 +149,12 @@ def test_explain_errors(course_dir):  # noqa: F811
     ev = _events(client.post("/api/ui/explain", json={"course": "physik2", "path": SCRIPT, "page": 9,
                                                       "rect": [0, 0, 1, 1]}))
     assert any(e["type"] == "error" and "Seite 9" in e["text"] for e in ev)
+
+
+def test_fonts_served_without_login(course_dir):  # noqa: F811
+    client, _ = _client(make_cfg(course_dir))
+    r = client.get("/app/fonts/Satoshi-Variable.woff2")
+    assert r.status_code == 200 and r.headers["content-type"] == "font/woff2" and r.content[:4] == b"wOF2"
+    assert client.get("/app/fonts/Satoshi-LICENSE-FFL.txt").status_code == 404
+    assert client.get("/app/fonts/..%2F..%2Fwebapp.py").status_code == 404
+    assert "Satoshi" in client.get("/app/login").text

@@ -34,7 +34,7 @@ Danach in Open WebUI eine OpenAI-Verbindung mit `http://<host>:8100/v1` und dem 
 Details: `docs/open-webui.md`.
 
 **Web-App:** Unter `/app` läuft im selben Dienst eine eigene Oberfläche wie Open WebUI: links die gespeicherten Chats
-nach Fach, rechts der Chat. Über **＋** in der Eingabe wählt man eine PDF, zieht einen Rahmen um eine unklare Stelle
+nach Fach, rechts der Chat. Über den Plus-Knopf in der Eingabe wählt man eine PDF, zieht einen Rahmen um eine unklare Stelle
 und fragt dazu. Zugriff nur über Tailscale; Einrichtung in [docs/webapp.md](docs/webapp.md).
 
 ## Server-Befehle (Übersicht)
