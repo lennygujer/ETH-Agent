@@ -49,6 +49,7 @@ from .agent.routing import SKILLS
 from .config import Config, semester_key
 
 WEB_DIR = Path(__file__).parent / "web"
+FONTS = {"Satoshi-Variable.woff2", "Satoshi-VariableItalic.woff2"}
 COOKIE = "eth_agent_web"
 COOKIE_DAYS = 30
 TS_HEADER = "tailscale-user-login"
@@ -228,6 +229,14 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
             return RedirectResponse("/app/login", status_code=303)
         return HTMLResponse((WEB_DIR / "index.html").read_text(encoding="utf-8"),
                             headers={"Cache-Control": "no-store"})
+
+    @app.get("/app/fonts/{name}")
+    def font(name: str):
+        # Schrift Satoshi (ITF Free Font License, selbst gehostet). Ohne Login, die Anmeldeseite braucht sie auch.
+        if name not in FONTS:
+            raise HTTPException(404, "Nicht gefunden")
+        return FileResponse(WEB_DIR / "fonts" / name, media_type="font/woff2",
+                            headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
     @app.get("/app/login", response_class=HTMLResponse)
     def login_page(error: str = ""):

@@ -46,6 +46,18 @@ Bedarf aus der PDF neu erzeugt (Cache in `data/cache/regions/`).
 Taste `R` schaltet den Rahmen-Modus ein oder aus. Auf dem Handy öffnet sich das Dokument im Vollbild und schliesst nach
 dem Rahmen-Ziehen von selbst.
 
+## Design
+
+- Farben: nur `#207bff` (Hauptfarbe: Knöpfe, Links, aktiver Chat, Rahmen), `#4ea5ff` (Hover, Linien, Markierungen)
+  und `#f5f7fa` (Hintergrund). Flächen und Linien sind dieselben Farben halbtransparent. Einzige Ausnahme ist der
+  Fliesstext in einem sehr dunklen Blau (`#0b2b5e`): `#207bff` auf `#f5f7fa` ist für längeren Text zu
+  kontrastarm. Alle Werte stehen als Variablen oben in `web/index.html` (`--c1`, `--c2`, `--c3`, `--ink`).
+- Schrift: **Satoshi** (variable, `web/fonts/`), selbst gehostet unter `/app/fonts/`. Lizenz: ITF Free Font
+  License (`web/fonts/Satoshi-LICENSE-FFL.txt`) – erlaubt Selbst-Hosting für eigene Websites/Apps, aber **keine
+  Weitergabe**. Das Repo deshalb nicht öffentlich machen (oder die Schriftdateien vorher entfernen).
+- Ausnahmen bei der Schrift: Formeln (KaTeX-Mathe-Schrift) und Code-Blöcke (Festbreitenschrift, damit Einrückungen
+  stimmen). PDFs werden so angezeigt, wie sie sind.
+
 ## Was im Hintergrund passiert
 
 `POST /api/ui/send` bekommt Text, Chat-ID und optional Rahmen (Fach, Datei, Seite, relativ 0–1) oder Bilder.
