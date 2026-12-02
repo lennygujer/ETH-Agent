@@ -45,7 +45,7 @@ _current_request: contextvars.ContextVar[int | None] = contextvars.ContextVar("e
 COMMAND_OF_SKILL = {
     "answer": "Frage", "check-solve": "/check", "check-grade": "/check", "probe": "Rückfrage (/check)",
     "diagnose": "/diagnose", "learn": "/learn", "lernen": "/learn", "termin": "Termin", "termine": "Termin",
-    "lernplan": "/lernplan",
+    "lernplan": "/lernplan", "titel": "Chat-Titel (Web-App)", "explain": "Ausschnitt (Web-App)",
 }
 
 

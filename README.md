@@ -33,9 +33,9 @@ ETH_AGENT_HOST=127.0.0.1 ./scripts/setup_service.sh   # 172.17.0.1, falls Open W
 Danach in Open WebUI eine OpenAI-Verbindung mit `http://<host>:8100/v1` und dem angezeigten Schlüssel anlegen.
 Details: `docs/open-webui.md`.
 
-**Web-App:** Unter `/app` läuft im selben Dienst eine eigene Oberfläche. Dort wählt man eine PDF, zieht einen Rahmen
-um eine unklare Stelle und bekommt die Erklärung daneben. Zugriff nur über Tailscale; Einrichtung in
-[docs/webapp.md](docs/webapp.md).
+**Web-App:** Unter `/app` läuft im selben Dienst eine eigene Oberfläche wie Open WebUI: links die gespeicherten Chats
+nach Fach, rechts der Chat. Über **＋** in der Eingabe wählt man eine PDF, zieht einen Rahmen um eine unklare Stelle
+und fragt dazu. Zugriff nur über Tailscale; Einrichtung in [docs/webapp.md](docs/webapp.md).
 
 ## Server-Befehle (Übersicht)
 
@@ -249,7 +249,8 @@ src/eth_agent/
   skills/probe.py      Antwort auf Rückfragen auswerten
   learner/             Lernkarte: Knoten, Belege, Status, Mindmap
   server.py            OpenAI-kompatibler Server für Open WebUI (Streaming, Bilder, Hilfsanfragen)
-  webapp.py, web/      Eigene Web-App /app: PDFs lesen, Rahmen ziehen, Ausschnitt erklären (docs/webapp.md)
+  webapp.py, web/      Eigene Web-App /app: Chats nach Fach, Rahmen in PDFs (docs/webapp.md)
+  chats.py             Gespeicherte Chats (data/chats.sqlite), Titel
   skills/explain.py    Ausschnitt -> Bild + Text + Seitenkontext -> Erklärung
 deploy/                systemd-Dienst
 scripts/               setup_service.sh, fix_zip_names.py

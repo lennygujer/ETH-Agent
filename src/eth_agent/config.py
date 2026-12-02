@@ -101,6 +101,7 @@ class Config:
     ignore: list[str] = field(default_factory=lambda: list(DEFAULT_IGNORE))
     default_course: str | None = None        # None = ohne /fach über alle Fächer suchen
     web_users: list[str] = field(default_factory=list)   # Tailscale-Logins mit Zugriff auf die Web-App
+    web_titles: str = "llm"                  # Chat-Titel: llm (kurzer Codex-Aufruf) | simple (erste Worte)
 
     @property
     def db_path(self) -> Path:
@@ -196,6 +197,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         ignore=list(raw.get("ignore") or DEFAULT_IGNORE),
         default_course=raw.get("default_course"),
         web_users=[str(u) for u in (raw.get("web_users") or [])],
+        web_titles=str(raw.get("web_titles") or "llm"),
     )
     defaults = raw.get("course_defaults") or {}
     discovered = discover_courses(cfg, defaults) if raw.get("discover_courses", True) else []

@@ -27,6 +27,8 @@ course_aliases:
 # Web-App (/app): Tailscale-Logins, die ohne Passwort hineindürfen (Header von `tailscale serve`).
 # Alle anderen melden sich einmal mit dem ETH_AGENT_API_KEY an (Cookie, 30 Tage).
 web_users: []   # z. B. ["dein.name@github"]
+# Titel neuer Chats: llm = kurzer Codex-Aufruf nach der ersten Antwort, simple = erste Worte der Frage (gratis)
+web_titles: llm
 
 # Index, Manifest, Cache.
 data_dir: ~/eth-agent/data
