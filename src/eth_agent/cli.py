@@ -215,22 +215,34 @@ def cmd_check(cfg, args) -> int:
     return 0
 
 
+def port_in_use(host: str, port: int) -> str | None:
+    """Fehlertext, wenn schon ein anderer Prozess auf dem Port lauscht, sonst None.
+
+    SO_REUSEADDR wie bei uvicorn: Verbindungen im Zustand TIME_WAIT (bis ~60 s nach einem Neustart)
+    zählen nicht als belegt. Ohne das scheiterte jeder Neustart kurz nach Browser-Zugriffen."""
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind((host, port))
+        except OSError as e:
+            return str(e)
+    return None
+
+
 def cmd_serve(cfg, args) -> int:
     import uvicorn
 
     from .server import api_key_from_env, create_app
 
-    import socket
-
     # Port prüfen, BEVOR das Embedding-Modell (2–3 GB) geladen wird: sonst lädt der Dienst bei
     # belegtem Port in einer Neustart-Schleife immer wieder das Modell und bremst den Server aus.
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        try:
-            sock.bind((args.host, args.port))
-        except OSError as e:
-            print(f"✗ Port {args.host}:{args.port} ist belegt ({e}). Anderen Port wählen (--port).",
-                  file=sys.stderr)
-            return 2
+    err = port_in_use(args.host, args.port)
+    if err:
+        print(f"✗ Port {args.host}:{args.port} ist belegt ({err}). Anderen Port wählen (--port).",
+              file=sys.stderr)
+        return 2
     key = api_key_from_env(cfg)
     if not key:
         print("! Kein ETH_AGENT_API_KEY gesetzt (Umgebung oder .env) – Server läuft OHNE Schlüssel.",

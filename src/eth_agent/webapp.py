@@ -1,12 +1,23 @@
-"""Eigene Web-App: Unterlagen lesen, Rahmen über einen Ausschnitt ziehen, Erklärung daneben.
+"""Eigene Web-App (/app): Chats wie in Open WebUI, gespeichert nach Fach, plus Rahmen in Unterlagen.
 
 Läuft im selben Prozess wie der Open-WebUI-Server (gleicher Agent, gleiche Sperre).
 
-- GET  /app                      -> Oberfläche (web/index.html)
-- GET  /app/login, POST /app/login -> Anmeldung mit dem ETH_AGENT_API_KEY (Cookie)
-- GET  /api/ui/courses           -> Fächer mit ihren PDFs
-- GET  /api/ui/pdf/{kurs}?path=  -> PDF ausliefern (nur aus dem Fachordner)
-- POST /api/ui/explain           -> Erklärung zum Ausschnitt, gestreamt als NDJSON (status / answer / done)
+Seiten
+- GET  /app                         -> Oberfläche (web/index.html)
+- GET  /app/login, POST /app/login  -> Anmeldung mit dem ETH_AGENT_API_KEY (Cookie)
+
+Daten
+- GET    /api/ui/courses               -> Fächer mit ihren PDFs
+- GET    /api/ui/pdf/{kurs}?path=      -> PDF ausliefern (nur aus dem Fachordner)
+- GET    /api/ui/crop/{kurs}?path=&page=&rect=x0,y0,x1,y1 -> Ausschnitt als PNG (Vorschaubild)
+- GET    /api/ui/frames/{kurs}?path=   -> Rahmen aus allen Chats in dieser Datei (Markierungen)
+- GET    /api/ui/chats?q=              -> Chats (neueste zuerst), optional Suche in Titel und Text
+- GET    /api/ui/chats/{id}            -> Chat mit Nachrichten
+- PATCH  /api/ui/chats/{id}            -> umbenennen {title}
+- DELETE /api/ui/chats/{id}            -> löschen
+- POST   /api/ui/send                  -> Nachricht senden, Antwort als NDJSON-Stream
+                                          (chat / title / status / answer / error / done)
+- POST   /api/ui/explain               -> Ausschnitt erklären ohne Speichern (erster Prototyp)
 
 Zugriff: Tailscale-Login aus `web_users` (Header von `tailscale serve`) ODER gültiges Login-Cookie.
 Ohne API-Schlüssel und ohne web_users ist die App offen – nur für lokale Tests.
@@ -14,26 +25,35 @@ Ohne API-Schlüssel und ohne web_users ist die App offen – nur für lokale Tes
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import hmac
 import json
 import queue
+import re
 import secrets
+import shutil
+import tempfile
 import threading
-from urllib.parse import parse_qs
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
+from urllib.parse import parse_qs
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
 
-from .agent.core import Turn
+from .agent.core import _COURSE_PREFIX, Turn
+from .agent.routing import SKILLS
 from .config import Config, semester_key
 
 WEB_DIR = Path(__file__).parent / "web"
 COOKIE = "eth_agent_web"
 COOKIE_DAYS = 30
 TS_HEADER = "tailscale-user-login"
+MAX_IMAGES = 6
+MAX_IMAGE_BYTES = 12 * 1024 * 1024
+_DATA_URL = re.compile(r"^data:image/(png|jpe?g|webp|gif);base64,(.+)$", re.S)
 
 
 def _cookie_value(api_key: str) -> str:
@@ -63,7 +83,105 @@ def list_course_files(cfg: Config, course, n_pages: dict[str, int] | None = None
     return out
 
 
+def split_answer(ans) -> tuple[str, str]:
+    """Antwort -> (Text für Anzeige und Verlauf, Fusszeile 'Geprüft … · Modell …'). Quellen kommen getrennt."""
+    if ans.prerendered:
+        return ans.text.strip(), ""
+    last = ans.render().rsplit("\n\n", 1)[-1]
+    footer = last if last.startswith(("Geprüft:", "Modell:")) else ""
+    return ans.text.strip(), footer
+
+
+def course_switched_in(history: list[Turn]) -> bool:
+    """Hat der Chat schon mit /physik, /analysis … das Fach gewechselt? Dann gilt das, nicht das Chat-Fach."""
+    for t in history:
+        if t.role != "user":
+            continue
+        m = _COURSE_PREFIX.match(t.text)
+        if m and m.group(1).lower() not in SKILLS:
+            return True
+    return False
+
+
+def save_images(urls: list, tmp: Path) -> list[str]:
+    out = []
+    for url in (urls or [])[:MAX_IMAGES]:
+        m = _DATA_URL.match(str(url))
+        if not m:
+            continue
+        try:
+            data = base64.b64decode(m.group(2), validate=False)
+        except (binascii.Error, ValueError):
+            continue
+        if not data or len(data) > MAX_IMAGE_BYTES:
+            continue
+        ext = "jpg" if m.group(1) in {"jpg", "jpeg"} else m.group(1)
+        p = tmp / f"bild_{len(out) + 1}.{ext}"
+        p.write_bytes(data)
+        out.append(str(p))
+    return out
+
+
+def _stream(work: Callable[[Callable[[str, object], None]], None]) -> StreamingResponse:
+    """work(emit) läuft in einem Thread; jedes emit(kind, value) wird eine NDJSON-Zeile."""
+    q: queue.Queue = queue.Queue()
+
+    def run() -> None:
+        try:
+            work(lambda kind, val: q.put((kind, val)))
+        except ValueError as e:
+            q.put(("error", str(e)))
+        except Exception as e:  # Fehler anzeigen statt Verbindung abzubrechen
+            q.put(("error", f"Interner Fehler: {type(e).__name__}: {e}"))
+        finally:
+            q.put(("done", None))
+
+    threading.Thread(target=run, daemon=True).start()
+
+    def events() -> Iterator[str]:
+        while True:
+            try:
+                kind, val = q.get(timeout=15)
+            except queue.Empty:
+                yield json.dumps({"type": "keepalive"}) + "\n"
+                continue
+            if isinstance(val, dict):
+                yield json.dumps({"type": kind, **val}, ensure_ascii=False) + "\n"
+            elif val is None:
+                yield json.dumps({"type": kind}) + "\n"
+            else:
+                yield json.dumps({"type": kind, "text": val}, ensure_ascii=False) + "\n"
+            if kind == "done":
+                return
+
+    return StreamingResponse(events(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+def _parse_frame(cfg: Config, raw) -> dict | None:
+    if not raw:
+        return None
+    if not isinstance(raw, dict):
+        raise HTTPException(400, "Rahmen ungültig")
+    course = cfg.courses.get(str(raw.get("course") or ""))
+    if course is None:
+        raise HTTPException(404, "Unbekanntes Fach")
+    try:
+        page = int(raw.get("page") or 0)
+        rect = [round(float(v), 5) for v in raw.get("rect") or []]
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Seite oder Rahmen ungültig")
+    if len(rect) != 4 or page < 1:
+        raise HTTPException(400, "Rahmen fehlt")
+    return {"course": course.id, "path": str(raw.get("path") or ""), "page": page, "rect": rect}
+
+
 def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: threading.Lock) -> None:
+    from .chats import ChatStore, llm_title, simple_title
+    from .skills.explain import ACTIONS, crop_region, explain_region, material_path
+
+    chats = ChatStore(cfg.data_dir / "chats.sqlite")
+    app.state.chats = chats
     web_users = {u.lower() for u in (cfg.web_users or [])}
     open_access = not api_key and not web_users
 
@@ -79,6 +197,18 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
     def require(request: Request) -> None:
         if not authorized(request):
             raise HTTPException(status_code=401, detail="Nicht angemeldet")
+
+    def course_or_404(course_id: str):
+        c = cfg.courses.get(course_id)
+        if c is None:
+            raise HTTPException(404, "Unbekanntes Fach")
+        return c
+
+    def chat_json(c: dict) -> dict:
+        course = cfg.courses.get(c["course"] or "")
+        return {"id": c["id"], "title": c["title"] or "Neuer Chat", "course": c["course"],
+                "course_name": course.name if course else None, "semester": course.semester if course else None,
+                "updated": c["updated"], "created": c["created"]}
 
     # ------------------------------------------------------------------ Seiten
     @app.get("/app", response_class=HTMLResponse)
@@ -112,7 +242,7 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
         resp.delete_cookie(COOKIE)
         return resp
 
-    # ------------------------------------------------------------------ Daten
+    # ------------------------------------------------------------------ Unterlagen
     @app.get("/api/ui/courses", dependencies=[Depends(require)])
     def courses() -> dict:
         pages: dict[str, dict[str, int]] = {}
@@ -124,18 +254,13 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
             pass
         items = []
         for c in sorted(cfg.courses.values(), key=lambda c: (semester_key(c.semester), c.name), reverse=True):
-            files = list_course_files(cfg, c, pages.get(c.id))
-            if files:
-                items.append({"id": c.id, "name": c.name, "semester": c.semester, "label": c.label,
-                              "files": files})
+            items.append({"id": c.id, "name": c.name, "semester": c.semester, "label": c.label,
+                          "files": list_course_files(cfg, c, pages.get(c.id))})
         return {"courses": items}
 
     @app.get("/api/ui/pdf/{course_id}", dependencies=[Depends(require)])
     def pdf(course_id: str, path: str):
-        from .skills.explain import material_path
-        course = cfg.courses.get(course_id)
-        if course is None:
-            raise HTTPException(404, "Unbekanntes Fach")
+        course = course_or_404(course_id)
         try:
             p = material_path(cfg, course, path)
         except ValueError:
@@ -144,71 +269,172 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
             raise HTTPException(404, "Datei nicht gefunden")
         return FileResponse(p, media_type="application/pdf", headers={"Cache-Control": "private, max-age=300"})
 
+    @app.get("/api/ui/crop/{course_id}", dependencies=[Depends(require)])
+    def crop(course_id: str, path: str, page: int, rect: str):
+        course = course_or_404(course_id)
+        try:
+            r = [float(v) for v in rect.split(",")]
+            if len(r) != 4:
+                raise ValueError("Rahmen braucht 4 Werte")
+            reg = crop_region(cfg, course, path, page, r)
+        except (ValueError, FileNotFoundError) as e:
+            raise HTTPException(400, str(e))
+        return FileResponse(reg.image, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+
+    @app.get("/api/ui/frames/{course_id}", dependencies=[Depends(require)])
+    def frames(course_id: str, path: str) -> dict:
+        course_or_404(course_id)
+        return {"frames": chats.frames(course_id, path)}
+
+    # ------------------------------------------------------------------ Chats
+    @app.get("/api/ui/chats", dependencies=[Depends(require)])
+    def list_chats(q: str = "") -> dict:
+        return {"chats": [chat_json(c) for c in chats.list(q)]}
+
+    @app.get("/api/ui/chats/{chat_id}", dependencies=[Depends(require)])
+    def get_chat(chat_id: str) -> dict:
+        c = chats.get(chat_id)
+        if c is None:
+            raise HTTPException(404, "Chat nicht gefunden")
+        return {"chat": chat_json(c), "messages": chats.messages(chat_id)}
+
+    @app.patch("/api/ui/chats/{chat_id}", dependencies=[Depends(require)])
+    def rename_chat(chat_id: str, body: dict) -> dict:
+        if chats.get(chat_id) is None:
+            raise HTTPException(404, "Chat nicht gefunden")
+        title = str(body.get("title") or "").strip()
+        if not title:
+            raise HTTPException(400, "Titel fehlt")
+        chats.set_title(chat_id, title, auto=False)
+        return {"chat": chat_json(chats.get(chat_id))}
+
+    @app.delete("/api/ui/chats/{chat_id}", dependencies=[Depends(require)])
+    def delete_chat(chat_id: str) -> dict:
+        if not chats.delete(chat_id):
+            raise HTTPException(404, "Chat nicht gefunden")
+        return {"ok": True}
+
+    @app.post("/api/ui/send", dependencies=[Depends(require)])
+    def send(body: dict):
+        text = str(body.get("text") or "").strip()[:20000]
+        frame = _parse_frame(cfg, body.get("frame"))
+        action = str(body.get("action") or ("frage" if text else "erklaeren"))
+        if action not in ACTIONS:
+            action = "erklaeren"
+        image_urls = body.get("images") or []
+        if not text and not frame and not image_urls:
+            raise HTTPException(400, "Leere Nachricht")
+        chat_id = str(body.get("chat_id") or "")
+        if chat_id and chats.get(chat_id) is None:
+            raise HTTPException(404, "Chat nicht gefunden")
+
+        def work(emit) -> None:
+            nonlocal chat_id
+            tmp = Path(tempfile.mkdtemp(prefix="eth-agent-web-"))
+            try:
+                if not busy.acquire(blocking=False):
+                    emit("status", "Warte auf die vorherige Anfrage …")
+                    busy.acquire()
+                try:
+                    _turn(emit, tmp)
+                finally:
+                    busy.release()
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+
+        def _turn(emit, tmp: Path) -> None:
+            nonlocal chat_id
+            new = not chat_id
+            if new:
+                chat_id = chats.create(course=frame["course"] if frame else None)
+            history = chats.history(chat_id)
+            images = save_images(image_urls, tmp)
+            shown = text or (ACTIONS[action][0] if frame else "")
+            chats.add_message(chat_id, "user", shown, frame=frame, action=action if frame else None,
+                              meta={"images": len(images)} if images else None)
+            if new:
+                fname = Path(frame["path"]).name if frame else None
+                chats.set_title(chat_id, simple_title(text, file_name=fname, page=frame["page"] if frame else None,
+                                                      action_label=ACTIONS[action][0] if frame else ""), auto=True)
+            emit("chat", chat_json(chats.get(chat_id)))
+
+            status: list[str] = []
+
+            def on_status(s: str) -> None:
+                status.append(s)
+                emit("status", s)
+
+            if frame:
+                course = cfg.courses[frame["course"]]
+                with agent.usage.request("/explain") as rid:
+                    ans = explain_region(agent, course, frame["path"], frame["page"], frame["rect"], action=action,
+                                         question=text, history=history, on_status=on_status)
+                try:
+                    agent.usage.finish_request(rid, fallback="/explain", course=course.id)
+                except Exception:
+                    pass
+            else:
+                cur = chats.get(chat_id)
+                course_id = cur["course"] if cur and cur["course"] and not course_switched_in(history) else None
+                ans = agent.handle(text, course_id=course_id, history=history, images=images or None,
+                                   on_status=on_status)
+
+            display, footer = split_answer(ans)
+            sources = [{"n": i, "citation": c.citation(agent.names.get(c.course)), "path": c.rel_path,
+                        "page": c.page_start, "course": c.course} for i, c in enumerate(ans.sources, 1)]
+            meta = {"provider": ans.provider, "footer": footer, "status": status}
+            mid = chats.add_message(chat_id, "assistant", display, sources=sources, meta=meta)
+            emit("answer", {"id": mid, "text": display, "sources": sources, "meta": meta})
+
+            cur = chats.get(chat_id)
+            if cur and not cur["course"]:
+                cid = frame["course"] if frame else (ans.course.id if ans.course and ans.course.id else None)
+                if cid:
+                    chats.set_course(chat_id, cid)
+                    emit("chat", chat_json(chats.get(chat_id)))
+
+            if new and cfg.web_titles == "llm" and ans.llm is not None and ans.llm.ok:
+                emit("status", "Titel …")
+                ctx = f"[{Path(frame['path']).name}, S. {frame['page']}]" if frame else ""
+                with agent.usage.request("Titel") as rid:
+                    title = llm_title(agent, shown, display, context=ctx)
+                try:
+                    agent.usage.finish_request(rid, fallback="Titel")
+                except Exception:
+                    pass
+                if title:
+                    chats.set_title(chat_id, title, auto=True)
+                    emit("chat", chat_json(chats.get(chat_id)))
+
+        return _stream(work)
+
+    # ------------------------------------------------------------------ Prototyp (ohne Speichern)
     @app.post("/api/ui/explain", dependencies=[Depends(require)])
     def explain(body: dict):
-        from .skills.explain import explain_region
-        course = cfg.courses.get(str(body.get("course") or ""))
-        if course is None:
-            raise HTTPException(404, "Unbekanntes Fach")
-        rel = str(body.get("path") or "")
-        try:
-            page = int(body.get("page") or 0)
-            rect = [float(v) for v in body.get("rect") or []]
-        except (TypeError, ValueError):
-            raise HTTPException(400, "Seite oder Rahmen ungültig")
-        if len(rect) != 4:
-            raise HTTPException(400, "Rahmen fehlt")
+        course = course_or_404(str(body.get("course") or ""))
+        f = _parse_frame(cfg, {"course": course.id, "path": body.get("path"), "page": body.get("page"),
+                               "rect": body.get("rect")})
         history = [Turn(t.get("role"), str(t.get("text") or "")) for t in body.get("history") or []
                    if isinstance(t, dict) and t.get("role") in {"user", "assistant"}]
         action = str(body.get("action") or "erklaeren")
         question = str(body.get("question") or "")[:4000]
 
-        q: queue.Queue = queue.Queue()
-
-        def work() -> None:
+        def work(emit) -> None:
+            if not busy.acquire(blocking=False):
+                emit("status", "Warte auf die vorherige Anfrage …")
+                busy.acquire()
             try:
-                if not busy.acquire(blocking=False):
-                    q.put(("status", "Warte auf die vorherige Anfrage …"))
-                    busy.acquire()
+                with agent.usage.request("/explain") as rid:
+                    ans = explain_region(agent, course, f["path"], f["page"], f["rect"], action=action,
+                                         question=question, history=history, on_status=lambda s: emit("status", s))
                 try:
-                    with agent.usage.request("/explain") as rid:
-                        ans = explain_region(agent, course, rel, page, rect, action=action, question=question,
-                                             history=history, on_status=lambda s: q.put(("status", s)))
-                    try:
-                        agent.usage.finish_request(rid, fallback="/explain", course=course.id)
-                    except Exception:
-                        pass
-                finally:
-                    busy.release()
-                sources = [{"n": i, "citation": c.citation(course.name), "path": c.rel_path,
-                            "page": c.page_start, "course": c.course}
-                           for i, c in enumerate(ans.sources, 1)]
-                q.put(("answer", {"text": ans.text.strip(), "provider": ans.provider, "sources": sources}))
-            except ValueError as e:
-                q.put(("error", str(e)))
-            except Exception as e:
-                q.put(("error", f"Interner Fehler: {type(e).__name__}: {e}"))
+                    agent.usage.finish_request(rid, fallback="/explain", course=course.id)
+                except Exception:
+                    pass
             finally:
-                q.put(("done", None))
+                busy.release()
+            sources = [{"n": i, "citation": c.citation(course.name), "path": c.rel_path, "page": c.page_start,
+                        "course": c.course} for i, c in enumerate(ans.sources, 1)]
+            emit("answer", {"text": ans.text.strip(), "provider": ans.provider, "sources": sources})
 
-        threading.Thread(target=work, daemon=True).start()
-
-        def events() -> Iterator[str]:
-            while True:
-                try:
-                    kind, val = q.get(timeout=15)
-                except queue.Empty:
-                    yield json.dumps({"type": "keepalive"}) + "\n"
-                    continue
-                if kind == "status":
-                    yield json.dumps({"type": "status", "text": val}, ensure_ascii=False) + "\n"
-                elif kind == "answer":
-                    yield json.dumps({"type": "answer", **val}, ensure_ascii=False) + "\n"
-                elif kind == "error":
-                    yield json.dumps({"type": "error", "text": val}, ensure_ascii=False) + "\n"
-                else:
-                    yield json.dumps({"type": "done"}) + "\n"
-                    return
-
-        return StreamingResponse(events(), media_type="application/x-ndjson",
-                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+        return _stream(work)

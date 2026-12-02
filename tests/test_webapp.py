@@ -119,7 +119,7 @@ def test_explain_stream(course_dir):  # noqa: F811
     assert "## Question (verbatim)\n\nWarum n^2?" in codex.prompts[-1]
     assert "Conversation about this region so far" in codex.prompts[-1]
     assert codex.efforts[-1] == "low"
-    assert "/explain" in agent.usage.report(7)
+    assert "Ausschnitt (Web-App)" in agent.usage.report(7)
 
 
 def test_explain_exam_no_solution_and_claude_fallback(course_dir):  # noqa: F811

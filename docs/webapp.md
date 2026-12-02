@@ -1,20 +1,42 @@
-# Web-App: Unterlagen lesen und Ausschnitte erklären lassen
+# Web-App: Chats wie in Open WebUI, plus Ausschnitte aus den Unterlagen
 
 Die Web-App läuft im selben Dienst wie die Schnittstelle für Open WebUI (`eth-agent serve`, Port 8100) unter `/app`.
 
-- **Links:** Fächer und PDFs aus `material/<Semester>/<Fach>/`. Leere OneDrive-Platzhalter werden ausgeblendet.
-- **Mitte:** Die PDF wird im Browser angezeigt (PDF.js). Mit gedrückter Maus (oder dem Finger) einen **Rahmen** um die
-  Stelle ziehen. Danach wählen: *Versteh ich nicht*, *Schritt für Schritt*, *Intuition*, *Beispiel* oder eine eigene
-  Frage.
-- **Rechts:** Die Erklärung mit Formeln (KaTeX) und klickbaren Quellen. Darunter kann man zum selben Ausschnitt
-  nachfragen.
+- **Links:** alle Chats, nach **Fach** gruppiert (neueste zuerst), mit Suche über Titel und Inhalt. Umbenennen ✎ und
+  Löschen 🗑 beim Darüberfahren. Gruppen lassen sich zuklappen.
+- **Mitte:** der Chat. Hier funktioniert alles wie in Open WebUI: Fragen, `/physik`, `/check` (mit Foto), `/learn`,
+  `/diagnose`, `/lernkarte` (Mindmap wird gezeichnet) …
+- **＋ links in der Eingabe:**
+  - *Ausschnitt aus Dokument*: Fach und PDF wählen → das Dokument öffnet sich rechts im Rahmen-Modus → Rahmen ziehen
+    → der Ausschnitt hängt als Vorschaubild an der Eingabe. Dann *Versteh ich nicht*, *Schritt für Schritt*,
+    *Intuition*, *Beispiel* klicken oder selbst etwas fragen.
+  - *Neuer Rahmen im offenen Dokument*, wenn schon eines offen ist.
+  - *Bild anhängen*, z. B. das Foto deines Lösungswegs für `/check` (wird im Browser auf 2000 px verkleinert).
+- **Rechts (bei Bedarf):** das Dokument. Stellen, zu denen du schon gefragt hast, sind **markiert** (gestrichelt; der
+  aktuelle Chat orange). Klick auf eine Markierung öffnet den zugehörigen Chat. Quellen in Antworten öffnen das
+  Dokument an der richtigen Seite.
 
-Taste `R` schaltet den Rahmen-Modus ein oder aus. Auf dem Handy muss er zum Scrollen kurz aus sein. Die zuletzt
-geöffnete Datei und Seite merkt sich der Browser.
+Nach einer Frage zu einem Ausschnitt bleibt er als „bezieht sich auf“ angehängt: Nachfragen gehen weiter an diese
+Stelle. Mit ✕ am Vorschaubild wird daraus wieder ein normaler Chat.
+
+**Titel:** Jeder neue Chat bekommt sofort einen vorläufigen Titel (erste Worte bzw. Datei und Seite) und nach der
+ersten Antwort einen generierten (kurzer Codex-Aufruf, Denkaufwand niedrig; in `/verbrauch` als „Chat-Titel“).
+Mit `web_titles: simple` in `config.yaml` gibt es nur den kostenlosen Titel. Selbst umbenannte Chats werden nie
+überschrieben.
+
+**Fach eines Chats:** beim Ausschnitt das Fach der Datei, sonst das Fach, in dem der Agent geantwortet hat (`/physik …`
+oder automatisch). Chats ohne erkennbares Fach stehen unter „Ohne Fach“.
+
+**Gespeichert** wird alles auf dem Server in `data/chats.sqlite` – also auf allen Geräten gleich. Bilder werden nicht
+gespeichert, nur ihre Anzahl; Ausschnitte werden bei Bedarf aus der PDF neu erzeugt (Cache in `data/cache/regions/`).
+
+Taste `R` schaltet den Rahmen-Modus ein oder aus. Auf dem Handy öffnet sich das Dokument im Vollbild und schliesst nach
+dem Rahmen-Ziehen von selbst.
 
 ## Was im Hintergrund passiert
 
-`POST /api/ui/explain` bekommt nur Fach, Datei, Seite und Rahmen (relativ 0–1). Der Server:
+`POST /api/ui/send` bekommt Text, Chat-ID und optional Rahmen (Fach, Datei, Seite, relativ 0–1) oder Bilder.
+Ohne Rahmen geht die Nachricht mit dem gespeicherten Verlauf an denselben Agenten wie in Open WebUI. Mit Rahmen:
 
 1. schneidet den Bereich mit PyMuPDF als PNG aus (200 dpi, Cache in `data/cache/regions/`). Die Formeln kommen also
    als Bild beim Modell an und nicht als verstümmelter Text;
@@ -24,7 +46,7 @@ geöffnete Datei und Seite merkt sich der Browser.
    *Schritt für Schritt* nutzt `codex_effort_hard`, alles andere `codex_effort_default`.
 
 Liegt der Rahmen in einer **Serie oder Prüfung** (und `solution_mode: hints`), erklärt der Agent die Aufgabe, gibt
-aber keine ganze Lösung. Die Aufrufe erscheinen in `/verbrauch` als `/explain`.
+aber keine ganze Lösung. Die Aufrufe erscheinen in `/verbrauch` als „Ausschnitt (Web-App)“.
 
 ## Zugriff (nur du)
 
@@ -32,9 +54,12 @@ Der Dienst hört weiterhin nur auf `127.0.0.1`. Erreichbar wird die App ausschli
 
 ```bash
 # Open WebUI belegt https:443 – die App bekommt einen eigenen Port im Tailnet
-tailscale serve --bg --https=8443 http://127.0.0.1:8100
+sudo tailscale serve --bg --https=8443 http://127.0.0.1:8100   # einmalig, bleibt auch nach Neustart
 tailscale serve status            # -> https://<server>.<tailnet>.ts.net:8443
 ```
+
+„Access denied: serve config denied“ heisst: Tailscale-Einstellungen brauchen Root. Entweder mit `sudo` wie oben,
+oder einmal `sudo tailscale set --operator=$USER`, danach geht `tailscale serve` ohne `sudo`.
 
 Dann `https://<server>.<tailnet>.ts.net:8443/app` öffnen. **Nie `tailscale funnel` verwenden**: Funnel macht die
 Adresse öffentlich.
@@ -64,11 +89,10 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8100/api/ui/courses   
 
 Auf dem Handy mit ausgeschaltetem Tailscale (mobile Daten) darf die Adresse gar nicht laden.
 
-## Grenzen des Prototyps
+## Grenzen
 
-- PDF.js, KaTeX und marked kommen von `cdn.jsdelivr.net`. Der Browser braucht also Internet. Die Kursdateien gehen
-  nie über das CDN.
-- Nur PDFs. Word und PowerPoint werden in der App noch nicht angezeigt.
-- Ein Gespräch pro Rahmen. Ein neuer Rahmen beginnt ein neues Gespräch, das alte wird nicht gespeichert.
-- Noch keine Knöpfe für „Karteikarte daraus“ oder „in den Lernplan“. Die Schnittstelle ist dafür vorbereitet
-  (`action`).
+- PDF.js, KaTeX, marked und Mermaid kommen von `cdn.jsdelivr.net`. Der Browser braucht also Internet. Die
+  Kursdateien gehen nie über das CDN.
+- Nur PDFs im Dokument-Menü. Word und PowerPoint werden noch nicht angezeigt (der Agent kennt sie aber aus dem Index).
+- Chats aus Open WebUI erscheinen hier nicht (und umgekehrt) – Open WebUI speichert in seiner eigenen Datenbank.
+- Noch keine Knöpfe für „Karteikarte daraus“ oder „in den Lernplan“.
