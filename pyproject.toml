@@ -21,6 +21,8 @@ dependencies = [
     # Server für Open WebUI
     "fastapi>=0.110",
     "uvicorn>=0.29",
+    # Datei-Upload vom iOS-Kurzbefehl (multipart/form-data)
+    "python-multipart>=0.0.9",
 ]
 
 [project.optional-dependencies]

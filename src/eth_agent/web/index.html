@@ -442,6 +442,7 @@ function closeSide() { document.body.classList.add("side-closed"); setTimeout(la
 
 /* ================================================================ Chat */
 function newChat() {
+  clearTimeout(jobTimer); document.body.classList.remove("busy");
   S.chat = null;
   clearAttachments();
   $("#thread").innerHTML = "";
@@ -452,6 +453,7 @@ function newChat() {
 }
 
 async function openChat(id) {
+  clearTimeout(jobTimer); document.body.classList.remove("busy");
   let data;
   try { data = await getJSON(`/api/ui/chats/${id}`); }
   catch { newChat(); return; }
@@ -468,9 +470,42 @@ async function openChat(id) {
   if (lastFrame) setFrame(lastFrame, true);          // Nachfragen beziehen sich weiter auf diesen Rahmen
   renderHead(); renderChats(); paintMarks();
   updateLastActions();
+  if (data.pending || (data.job && data.job.error)) showJob(id, data);
   scrollDown(true);
   if (mobile()) closeSide();
 }
+
+/* Antwort, die im Hintergrund entsteht (iOS-Kurzbefehl): Fortschritt zeigen, bis sie fertig ist */
+let jobTimer = null;
+function showJob(id, data) {
+  clearTimeout(jobTimer);
+  const job = data.job || { status: [] };
+  if (!data.pending) {
+    if (job.error) { const d = addBot({ text: "Fehler: " + job.error, meta: { status: job.status } }); d.classList.add("err"); }
+    return;
+  }
+  document.body.classList.add("busy");
+  const st = document.createElement("details");
+  st.className = "status"; st.open = true;
+  const last = job.status[job.status.length - 1] || "Denkt nach …";
+  st.innerHTML = `<summary><span class="spinner"></span>${esc(last)}</summary><div class="lines"></div>`;
+  job.status.forEach(t => { const x = document.createElement("div"); x.textContent = "· " + t; st.querySelector(".lines").appendChild(x); });
+  const holder = document.createElement("div"); holder.className = "msg bot"; holder.id = "jobholder"; holder.appendChild(st);
+  $("#thread").appendChild(holder);
+  jobTimer = setTimeout(async () => {
+    if (!S.chat || S.chat.id !== id) { document.body.classList.remove("busy"); return; }
+    let next;
+    try { next = await getJSON(`/api/ui/chats/${id}`); } catch { next = null; }
+    if (!next || !S.chat || S.chat.id !== id) { document.body.classList.remove("busy"); return; }
+    if (next.pending) { holder.remove(); showJob(id, next); return; }
+    document.body.classList.remove("busy");
+    openChat(id); loadChats();
+  }, 1500);
+}
+addEventListener("hashchange", () => {
+  const m = location.hash.match(/chat=([\w-]+)/);
+  if (m && (!S.chat || S.chat.id !== m[1])) { loadChats(); openChat(m[1]); }
+});
 
 function renderHead() {
   $("#chattitle").textContent = S.chat ? S.chat.title : "Neuer Chat";

@@ -37,6 +37,9 @@ Details: `docs/open-webui.md`.
 nach Fach, rechts der Chat. Über den Plus-Knopf in der Eingabe wählt man eine PDF, zieht einen Rahmen um eine unklare Stelle
 und fragt dazu. Zugriff nur über Tailscale; Einrichtung in [docs/webapp.md](docs/webapp.md).
 
+**Aus GoodNotes:** Mit dem iOS-Kurzbefehl „An ETH-Agent“ eine Seite direkt aus dem Teilen-Menü an den Agenten schicken;
+der Chat öffnet sich in der Web-App. Einrichtung in [docs/kurzbefehl.md](docs/kurzbefehl.md).
+
 ## Server-Befehle (Übersicht)
 
 Alle Befehle im Terminal auf dem Server (z. B. über Terminus/Tailscale per SSH).
