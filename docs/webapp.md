@@ -32,9 +32,12 @@ Der Dienst hört weiterhin nur auf `127.0.0.1`. Erreichbar wird die App ausschli
 
 ```bash
 # Open WebUI belegt https:443 – die App bekommt einen eigenen Port im Tailnet
-tailscale serve --bg --https=8443 http://127.0.0.1:8100
+sudo tailscale serve --bg --https=8443 http://127.0.0.1:8100   # einmalig, bleibt auch nach Neustart
 tailscale serve status            # -> https://<server>.<tailnet>.ts.net:8443
 ```
+
+„Access denied: serve config denied“ heisst: Tailscale-Einstellungen brauchen Root. Entweder mit `sudo` wie oben,
+oder einmal `sudo tailscale set --operator=$USER`, danach geht `tailscale serve` ohne `sudo`.
 
 Dann `https://<server>.<tailnet>.ts.net:8443/app` öffnen. **Nie `tailscale funnel` verwenden**: Funnel macht die
 Adresse öffentlich.
