@@ -84,7 +84,7 @@
   .msg .lastacts button:hover { background:var(--soft); color:var(--ink); }
   body.busy .lastacts { display:none; }
   .msg.user .editbox { width:min(640px, 100%); border:1px solid var(--line); border-radius:14px; padding:8px; background:var(--bg); }
-  .msg.user .editbox textarea { width:100%; border:0; outline:0; resize:vertical; min-height:70px; background:transparent;
+  .msg.user .editbox textarea { width:100%; border:0; outline:0; resize:vertical; min-height:70px; overflow-y:auto; background:transparent;
                                 color:var(--ink); font:inherit; }
   .msg.user .editbox .btns { display:flex; justify-content:flex-end; gap:6px; }
   .msg.user .editbox button { border:1px solid var(--line); background:var(--bg); border-radius:8px; padding:5px 12px; cursor:pointer; }
@@ -163,7 +163,8 @@
           font-size:20px; line-height:1; color:var(--muted); flex:none; }
   #plus:hover { background:var(--soft); color:var(--ink); }
   #input { flex:1; resize:none; border:0; outline:0; background:transparent; color:var(--ink); font:inherit; padding:7px 4px;
-           max-height:220px; min-height:36px; height:36px; }
+           line-height:22px; box-sizing:border-box; max-height:220px; min-height:36px; height:36px;
+           overflow-y:hidden; scrollbar-width:thin; }
   #sendbtn { width:36px; height:36px; border-radius:50%; border:0; background:var(--c1); color:var(--c3); cursor:pointer;
              font-size:17px; flex:none; }
   #sendbtn:disabled { opacity:.3; cursor:default; }
@@ -560,7 +561,14 @@ function scrollDown(force) {
 
 /* ================================================================ Senden */
 const input = $("#input");
-function autosize() { input.style.height = "36px"; input.style.height = Math.min(220, input.scrollHeight) + "px"; updateSend(); }
+function autosize() {
+  // Höhe dem Text anpassen; Scrollleiste erst, wenn der Text länger ist als das grösste Feld
+  input.style.height = "36px";
+  const h = input.scrollHeight;
+  input.style.height = Math.min(220, Math.max(36, h)) + "px";
+  input.style.overflowY = h > 220 ? "auto" : "hidden";
+  updateSend();
+}
 input.addEventListener("input", autosize);
 input.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
