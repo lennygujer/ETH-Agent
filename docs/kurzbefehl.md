@@ -51,6 +51,7 @@ Was du eintippen kannst – alles, was auch im Chat geht:
 |---|---|
 | *(leer)* | Lösungsweg prüfen, ersten Fehler zeigen, Tipp |
 | `/check Serie 3 Aufgabe 2` | Korrektur mit Musterlösung, Punkteschätzung, Lernkarte |
+| `/check Ex_9` | wie oben; die Teilaufgabe wird auf dem Foto erkannt (sonst Rückfrage, Antwort z. B. `1e`) |
 | `/physik Erkläre, was ich hier hergeleitet habe` | Erklärung im Fach Physik |
 | `Mach daraus 5 Karteikarten` | beliebige Frage zur Seite |
 | `--loesung` am Ende | ganze Lösung statt Tipps |

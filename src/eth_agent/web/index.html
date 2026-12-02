@@ -332,6 +332,7 @@ const S = {
   courses: [], chats: [], chat: null,      // chat = {id, title, course, ...}
   frame: null,                              // angehängter Rahmen {course, path, page, rect, sticky}
   images: [],                               // [{url, name}]
+  ctxFiles: [],                             // Bilder einer früheren Nachricht, die als Kontext angehängt bleiben
   busy: false, doc: null, scale: null, marks: [],
 };
 
@@ -461,13 +462,16 @@ async function openChat(id) {
   history.replaceState(null, "", "#chat=" + id);
   $("#empty").style.display = "none";
   $("#thread").innerHTML = "";
-  let lastFrame = null;
+  let lastFrame = null, lastUser = null;
   for (const m of data.messages) {
-    if (m.role === "user") { addUser(m); if (m.frame) lastFrame = m.frame; }
+    if (m.role === "user") { addUser(m); if (m.frame) lastFrame = m.frame; lastUser = m; }
     else addBot(m);
   }
   clearAttachments();
   if (lastFrame) setFrame(lastFrame, true);          // Nachfragen beziehen sich weiter auf diesen Rahmen
+  const lm = (lastUser && lastUser.meta) || {};
+  S.ctxFiles = (lm.files && lm.files.length ? lm.files : lm.context_files) || [];   // ebenso das letzte Bild
+  renderAttachments(); updateSend();
   renderHead(); renderChats(); paintMarks();
   updateLastActions();
   if (data.pending || (data.job && data.job.error)) showJob(id, data);
@@ -550,6 +554,10 @@ function addUser(m) {
     const box = document.createElement("div"); box.className = "upimgs";
     m.localImages.forEach(u => { const img = document.createElement("img"); img.src = u; img.alt = "Bild"; box.appendChild(img); });
     d.appendChild(box);
+  }
+  if (!files.length && m.meta && m.meta.context_files && m.meta.context_files.length) {
+    const c = document.createElement("div"); c.className = "framecap"; c.textContent = "bezieht sich auf das Bild oben";
+    d.appendChild(c);
   }
   if (m.text) { const b = document.createElement("div"); b.className = "bubble"; b.textContent = m.text; d.appendChild(b); }
   $("#thread").appendChild(d);
@@ -642,6 +650,7 @@ async function send(action, opts = {}) {
 
   const body = mode ? { chat_id: S.chat.id, mode, text }
                     : { chat_id: S.chat ? S.chat.id : null, text, images, frame: f,
+                        context_files: images.length ? [] : S.ctxFiles,
                         action: f ? (action || (text ? "frage" : "erklaeren")) : undefined };
   let answer = null, error = null, userMsg = null;
   const lines = [];
@@ -660,6 +669,8 @@ async function send(action, opts = {}) {
         const ev = JSON.parse(line);
         if (ev.type === "user") {
           userMsg = ev;
+          const um = ev.meta || {};
+          if (um.files && um.files.length) S.ctxFiles = um.files;
         } else if (ev.type === "chat") {
           S.chat = ev; renderHead();
           history.replaceState(null, "", "#chat=" + ev.id);
@@ -689,6 +700,7 @@ async function send(action, opts = {}) {
     holder.replaceWith(d);
   }
   S.busy = false; document.body.classList.remove("busy"); updateSend();
+  renderAttachments();
   updateLastActions();
   if (f) refreshMarks();
   scrollDown();
@@ -747,7 +759,7 @@ function setFrame(f, sticky = false) {
   updateSend();
   paintMarks();
 }
-function clearAttachments() { S.frame = null; S.images = []; renderAttachments(); updateSend(); }
+function clearAttachments() { S.frame = null; S.images = []; S.ctxFiles = []; renderAttachments(); updateSend(); }
 
 function renderAttachments() {
   const box = $("#attach"); box.innerHTML = "";
@@ -768,6 +780,13 @@ function renderAttachments() {
     input.placeholder = f.sticky ? "Nachfrage zum Ausschnitt …" : "Frage zum Ausschnitt – oder Aktion wählen";
   } else {
     input.placeholder = "Nachricht an den ETH-Agent …";
+  }
+  if (S.ctxFiles.length && !S.images.length && S.chat) {
+    const n = S.ctxFiles.length;
+    const c = document.createElement("div"); c.className = "chip";
+    c.innerHTML = `<img src="/api/ui/chats/${S.chat.id}/files/${S.ctxFiles[0]}" alt=""><span class="lbl">bezieht sich auf<small>${n === 1 ? "dein Bild" : n + " Bilder"}</small></span><button title="Entfernen">${icon("x")}</button>`;
+    c.querySelector("button").onclick = () => { S.ctxFiles = []; renderAttachments(); };
+    box.appendChild(c);
   }
   S.images.forEach((im, i) => {
     const c = document.createElement("div"); c.className = "chip";
