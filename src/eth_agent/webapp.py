@@ -19,9 +19,11 @@ Daten
                                           (user / chat / status / answer / error / done);
                                           mode=edit|regenerate ersetzt die LETZTE Nachricht des Chats
 - GET    /api/ui/chats/{id}/files/{n}  -> angehängtes Bild
+- POST   /api/ui/inbox                 -> iOS-Kurzbefehl: Bild/PDF + Text, Antwort im Hintergrund
 - POST   /api/ui/explain               -> Ausschnitt erklären ohne Speichern (erster Prototyp)
 
-Zugriff: Tailscale-Login aus `web_users` (Header von `tailscale serve`) ODER gültiges Login-Cookie.
+Zugriff: Tailscale-Login aus `web_users` (Header von `tailscale serve`) ODER gültiges Login-Cookie
+ODER "Authorization: Bearer <ETH_AGENT_API_KEY>" (iOS-Kurzbefehl).
 Ohne API-Schlüssel und ohne web_users ist die App offen – nur für lokale Tests.
 """
 
@@ -131,6 +133,43 @@ def save_images(urls: list, folder: Path) -> list[str]:
     return out
 
 
+INBOX_DEFAULT = ("Das ist eine Seite aus meinen Notizen (GoodNotes). Prüfe meinen Lösungsweg: Stimmt er? Wenn nicht, "
+                 "zeig mir den ersten Fehler und gib mir einen Tipp, ohne gleich die ganze Lösung zu verraten.")
+MAX_PDF_PAGES = 4
+
+
+def inbox_images(blobs: list[bytes]) -> tuple[list[str], list[str]]:
+    """Dateien vom Kurzbefehl -> data:-URLs (Bilder direkt, PDF-Seiten gerendert) und Hinweise für den Status."""
+    import pymupdf
+    urls, notes = [], []
+    for data in blobs:
+        head = data[:16]
+        if head.startswith(b"%PDF"):
+            with pymupdf.open(stream=data, filetype="pdf") as doc:
+                n = doc.page_count
+                for i in range(min(n, MAX_PDF_PAGES)):
+                    pix = doc[i].get_pixmap(dpi=150)
+                    urls.append("data:image/png;base64," + base64.b64encode(pix.tobytes("png")).decode())
+                if n > MAX_PDF_PAGES:
+                    notes.append(f"PDF hat {n} Seiten – die ersten {MAX_PDF_PAGES} wurden übernommen")
+        elif head.startswith(b"\x89PNG"):
+            urls.append("data:image/png;base64," + base64.b64encode(data).decode())
+        elif head.startswith(b"\xff\xd8"):
+            urls.append("data:image/jpeg;base64," + base64.b64encode(data).decode())
+        elif head[:4] == b"RIFF" and data[8:12] == b"WEBP":
+            urls.append("data:image/webp;base64," + base64.b64encode(data).decode())
+        elif head[4:8] == b"ftyp" and head[8:12] in {b"heic", b"heix", b"mif1", b"msf1", b"hevc"}:
+            raise ValueError("HEIC-Fotos werden nicht unterstützt – im Kurzbefehl vorher 'Bild konvertieren' "
+                             "(JPEG) einfügen")
+        else:
+            raise ValueError("Unbekanntes Dateiformat (erwartet: PDF, PNG oder JPEG)")
+        if len(urls) >= MAX_IMAGES:
+            notes.append(f"Höchstens {MAX_IMAGES} Bilder pro Nachricht – der Rest wurde weggelassen")
+            urls = urls[:MAX_IMAGES]
+            break
+    return urls, notes
+
+
 def _stream(work: Callable[[Callable[[str, object], None]], None]) -> StreamingResponse:
     """work(emit) läuft in einem Thread; jedes emit(kind, value) wird eine NDJSON-Zeile."""
     q: queue.Queue = queue.Queue()
@@ -191,6 +230,8 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
 
     chats = ChatStore(cfg.data_dir / "chats.sqlite")
     app.state.chats = chats
+    pending: dict[str, dict] = {}      # Chat-ID -> {"status": [...], "error": str|None, "done": bool}
+    app.state.pending = pending
     web_users = {u.lower() for u in (cfg.web_users or [])}
     open_access = not api_key and not web_users
 
@@ -201,7 +242,11 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
         if login and login in web_users:
             return True
         cookie = request.cookies.get(COOKIE) or ""
-        return bool(api_key) and secrets.compare_digest(cookie, _cookie_value(api_key))
+        if api_key and secrets.compare_digest(cookie, _cookie_value(api_key)):
+            return True
+        # iOS-Kurzbefehl: derselbe Schlüssel wie für Open WebUI, als "Authorization: Bearer …"
+        bearer = (request.headers.get("authorization") or "").removeprefix("Bearer ").strip()
+        return bool(api_key and bearer) and secrets.compare_digest(bearer, api_key)
 
     def require(request: Request) -> None:
         if not authorized(request):
@@ -316,7 +361,12 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
         c = chats.get(chat_id)
         if c is None:
             raise HTTPException(404, "Chat nicht gefunden")
-        return {"chat": chat_json(c), "messages": chats.messages(chat_id)}
+        job = pending.get(chat_id)
+        out = {"chat": chat_json(c), "messages": chats.messages(chat_id),
+               "pending": bool(job and not job["done"])}
+        if job:
+            out["job"] = {"status": job["status"][-20:], "error": job["error"]}
+        return out
 
     @app.patch("/api/ui/chats/{chat_id}", dependencies=[Depends(require)])
     def rename_chat(chat_id: str, body: dict) -> dict:
@@ -365,6 +415,11 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
     def send(body: dict):
         """Neue Nachricht – oder mit mode="edit" / "regenerate" die letzte Nachricht des Chats ersetzen bzw.
         neu beantworten. Nur die letzte: alles danach wird gelöscht und neu erzeugt."""
+        return _stream(make_work(body))
+
+    def make_work(body: dict, *, fresh: bool = False):
+        """Prüft die Anfrage (HTTPException bei Fehlern) und gibt work(emit) zurück, das sie ausführt.
+        fresh=True: der Chat wurde eben leer angelegt (Kurzbefehl) und wird wie ein neuer behandelt."""
         mode = str(body.get("mode") or "")
         if mode not in {"", "edit", "regenerate"}:
             raise HTTPException(400, "Unbekannter Modus")
@@ -414,8 +469,8 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
 
         def _turn(emit) -> None:
             nonlocal chat_id
-            new = not chat_id
-            if new:
+            new = not chat_id or fresh
+            if not chat_id:
                 chat_id = chats.create(course=frame["course"] if frame else None)
             if last is not None:
                 first_user = next((m for m in chats.messages(chat_id) if m["role"] == "user"), None)
@@ -495,7 +550,60 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
             else:
                 emit("status", f"Titel nicht erzeugt ({err}) – nächster Versuch bei der nächsten Nachricht")
 
-        return _stream(work)
+        return work
+
+    # ------------------------------------------------------------------ iOS-Kurzbefehl
+    @app.post("/api/ui/inbox", dependencies=[Depends(require)])
+    async def inbox(request: Request) -> dict:
+        """Seite aus GoodNotes (Bild oder PDF) + optional Text -> neuer Chat, Antwort im Hintergrund.
+
+        Formular (multipart): text = was der Agent tun soll (leer = Lösungsweg prüfen), file = eine oder mehrere
+        Dateien. Antwortet sofort mit {chat_id, url}; der Kurzbefehl öffnet url, die Web-App zeigt den Fortschritt."""
+        form = await request.form()
+        text = str(form.get("text") or "").strip()
+        blobs: list[bytes] = []
+        for key, val in form.multi_items():
+            if key.startswith("file") and hasattr(val, "read"):
+                data = await val.read()
+                if data:
+                    blobs.append(data)
+        if not blobs and not text:
+            raise HTTPException(400, "Keine Datei und kein Text erhalten")
+        try:
+            urls, notes = inbox_images(blobs)
+        except ValueError as e:
+            raise HTTPException(415, str(e))
+        if not text:
+            text = INBOX_DEFAULT
+        chat_id = chats.create()
+        job = {"status": list(notes), "error": None, "done": False}
+        pending[chat_id] = job
+        try:
+            work = make_work({"text": text, "images": urls, "chat_id": chat_id}, fresh=True)
+        except HTTPException:
+            pending.pop(chat_id, None)
+            chats.delete(chat_id)
+            raise
+
+        def emit(kind, val) -> None:
+            if kind == "status":
+                job["status"].append(str(val))
+            elif kind == "error":
+                job["error"] = str(val)
+
+        def run() -> None:
+            try:
+                work(emit)
+            except Exception as e:      # Fehler in der Web-App anzeigen
+                job["error"] = f"{type(e).__name__}: {e}"
+            finally:
+                job["done"] = True
+
+        threading.Thread(target=run, daemon=True).start()
+        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or "localhost"
+        scheme = request.headers.get("x-forwarded-proto") or ("https" if ".ts.net" in host else request.url.scheme)
+        return {"chat_id": chat_id, "url": f"{scheme}://{host}/app#chat={chat_id}",
+                "title": (chats.get(chat_id) or {}).get("title")}
 
     # ------------------------------------------------------------------ Prototyp (ohne Speichern)
     @app.post("/api/ui/explain", dependencies=[Depends(require)])

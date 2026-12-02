@@ -46,6 +46,11 @@ Bedarf aus der PDF neu erzeugt (Cache in `data/cache/regions/`).
 Taste `R` schaltet den Rahmen-Modus ein oder aus. Auf dem Handy öffnet sich das Dokument im Vollbild und schliesst nach
 dem Rahmen-Ziehen von selbst.
 
+## Aus GoodNotes senden
+
+Mit dem iOS-Kurzbefehl „An ETH-Agent“ geht eine Seite direkt aus dem Teilen-Menü an den Agenten; der neue Chat öffnet
+sich in der Web-App und zeigt den Fortschritt, bis die Antwort da ist. Einrichtung: [kurzbefehl.md](kurzbefehl.md).
+
 ## Design
 
 - Farben: nur `#207bff` (Hauptfarbe: Knöpfe, Links, aktiver Chat, Rahmen), `#4ea5ff` (Hover, Linien, Markierungen)

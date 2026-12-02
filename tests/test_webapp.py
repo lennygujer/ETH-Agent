@@ -42,8 +42,9 @@ def test_requires_login(course_dir):  # noqa: F811
     assert r.status_code == 303 and r.headers["location"] == "/app/login"
     bad = client.post("/app/login", data={"key": "falsch"}, follow_redirects=False)
     assert bad.headers["location"].startswith("/app/login?error")
-    # Bearer-Schlüssel der OpenAI-Schnittstelle gilt hier nicht als Login
-    assert client.get("/api/ui/courses", headers={"Authorization": f"Bearer {KEY}"}).status_code == 401
+    # Bearer-Schlüssel (iOS-Kurzbefehl) gilt als Login, ein falscher nicht
+    assert client.get("/api/ui/courses", headers={"Authorization": f"Bearer {KEY}"}).status_code == 200
+    assert client.get("/api/ui/courses", headers={"Authorization": "Bearer falsch"}).status_code == 401
     _login(client)
     assert client.get("/api/ui/courses").status_code == 200
     assert "Rahmen" in client.get("/app").text
