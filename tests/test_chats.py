@@ -136,3 +136,68 @@ def test_images_and_errors(course_dir):  # noqa: F811
     assert client.post("/api/ui/send", json={"frame": {"course": "physik2", "path": SCRIPT, "page": 0,
                                                        "rect": [0, 0, 1, 1]}}).status_code == 400
     assert TestClient(client.app).get("/api/ui/chats").status_code == 401        # ohne Login
+
+
+def test_clean_title_robust():
+    assert clean_title("**Titel:** Fourierreihe einer Rechteckfunktion") == "Fourierreihe einer Rechteckfunktion"
+    assert clean_title("\n\n„Spin-1/2 und Pauli-Matrizen“\n") == "Spin-1/2 und Pauli-Matrizen"
+    long = clean_title("Ein sehr langer Titel der viel zu viele Wörter enthält und weitergeht")
+    assert long == "Ein sehr langer Titel der viel zu viele"
+
+
+def test_title_after_skill_answer(course_dir):  # noqa: F811
+    """/hilfe u. ä. liefern kein Modell-Ergebnis – der Titel kommt trotzdem."""
+    client, codex, _ = _client(course_dir)
+    ev = _send(client, text="/help")
+    chat = _last_chat(ev)
+    assert chat["title"] == "Energieniveaus im Potentialtopf" and chat["title_generated"]
+    assert any("Write a title for this study chat" in p for p in codex.prompts)
+
+
+def test_title_retry_after_failure(course_dir):  # noqa: F811
+    client, codex, _ = _client(course_dir)
+    calls = {"n": 0}
+
+    def flaky(prompt):
+        if "Write a title for this study chat" in prompt:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise TimeoutError("zu langsam")
+            return "Tunneleffekt an der Barriere"
+        return "Antwort."
+    codex.reply = flaky
+    ev = _send(client, text="Erkläre den Tunneleffekt")
+    chat = _last_chat(ev)
+    assert not chat["title_generated"] and chat["title"] == "Erkläre den Tunneleffekt"   # vorläufig
+    assert any(e["type"] == "status" and "Titel nicht erzeugt" in e["text"] for e in ev)
+    ev2 = _send(client, chat_id=chat["id"], text="Und bei dickerer Barriere?")
+    assert _last_chat(ev2)["title"] == "Tunneleffekt an der Barriere"
+    # danach kein weiterer Titel-Aufruf
+    _send(client, chat_id=chat["id"], text="Danke")
+    assert calls["n"] == 2
+
+
+def test_regenerate_and_cli_backfill(course_dir, capsys):  # noqa: F811
+    client, codex, agent = _client(course_dir, web_titles="simple")
+    a = _last_chat(_send(client, text="Was ist Spin"))["id"]
+    client.patch(f"/api/ui/chats/{a}", json={"title": "Eigener Titel"})
+    assert not any("Write a title" in p for p in codex.prompts)
+    # ↻ in der Seitenleiste: auch für umbenannte Chats
+    r = client.post(f"/api/ui/chats/{a}/title").json()["chat"]
+    assert r["title"] == "Energieniveaus im Potentialtopf" and r["title_generated"]
+    # Nachholen per Kommandozeile
+    b = _last_chat(_send(client, text="Was ist Orthogonalität"))["id"]
+    from eth_agent import cli
+    from eth_agent.chats import ChatStore
+    cfg = agent.cfg
+    store = ChatStore(cfg.data_dir / "chats.sqlite")
+    assert [c["id"] for c in store.untitled()] == [b]
+    import types
+    orig = cli._agent
+    cli._agent = lambda cfg, keyword_only=False: agent
+    try:
+        assert cli.cmd_titles(cfg, types.SimpleNamespace(limit=0)) == 0
+    finally:
+        cli._agent = orig
+    assert "1/1 Titel erzeugt" in capsys.readouterr().out
+    assert store.get(b)["title"] == "Energieniveaus im Potentialtopf"

@@ -53,6 +53,7 @@ Alle Befehle im Terminal auf dem Server (z. B. über Terminus/Tailscale per SSH)
 | Indexierung sofort starten | `systemctl --user start eth-agent-index` |
 | OneDrive-Sync sofort starten | `systemctl --user start eth-agent-sync` |
 | Dateien im Index anzeigen | `~/eth-agent/app/.venv/bin/eth-agent files` |
+| Titel für alle Web-App-Chats nachholen | `~/eth-agent/app/.venv/bin/eth-agent titel` |
 | Web-App im Tailnet freigeben (einmalig) | `sudo tailscale serve --bg --https=8443 http://127.0.0.1:8100` |
 | Freigaben anzeigen | `tailscale serve status` |
 | API-Schlüssel anzeigen (Login Web-App/Open WebUI) | `grep ETH_AGENT_API_KEY ~/eth-agent/app/.env` |

@@ -279,6 +279,30 @@ def cmd_forget(cfg, args) -> int:
     return 0
 
 
+def cmd_titles(cfg, args) -> int:
+    """Generierte Titel für alle Chats der Web-App nachholen (z. B. nach dem Update)."""
+    from .chats import ChatStore, generate_title
+    chats = ChatStore(cfg.data_dir / "chats.sqlite")
+    todo = chats.untitled()
+    if args.limit:
+        todo = todo[:args.limit]
+    if not todo:
+        print("Alle Chats haben schon einen generierten Titel.")
+        return 0
+    agent = _agent(cfg, keyword_only=True)
+    ok = 0
+    for c in todo:
+        chats.reset_title(c["id"])
+        title, err = generate_title(agent, chats, c["id"])
+        if title:
+            ok += 1
+            print(f"✓ {c['title'] or '(ohne)'}  ->  {title}")
+        else:
+            print(f"✗ {c['title'] or '(ohne)'}: {err}")
+    print(f"{ok}/{len(todo)} Titel erzeugt.")
+    return 0 if ok == len(todo) else 1
+
+
 def cmd_usage(cfg, args) -> int:
     from .llm.usage import UsageLog
 
@@ -350,6 +374,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--course", required=True)
     s.add_argument("--ref", required=True, help="Teil der Aufgabenangabe, z. B. 'Exam2024fall.pdf, Aufgabe 5'")
 
+    s = sub.add_parser("titel", help="generierte Titel für bestehende Chats der Web-App nachholen")
+    s.add_argument("--limit", type=int, default=0, help="höchstens so viele Chats (0 = alle)")
+
     s = sub.add_parser("usage", help="Cloud-Aufrufe und Tokens anzeigen")
     s.add_argument("--days", type=int, default=7, help="Bericht wie /verbrauch über n Tage (1 = heute)")
     s.add_argument("--hours", type=int, help="alte Kurzübersicht der letzten n Stunden")
@@ -366,7 +393,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"(Fach: {course.name} → --course {course.id})", file=sys.stderr)
         args.course = course.id
     handler = {"index": cmd_index, "search": cmd_search, "show": cmd_show, "files": cmd_files,
-               "chat": cmd_chat, "ask": cmd_ask, "check": cmd_check, "serve": cmd_serve, "usage": cmd_usage,
+               "chat": cmd_chat, "ask": cmd_ask, "check": cmd_check, "serve": cmd_serve, "usage": cmd_usage, "titel": cmd_titles,
                "forget": cmd_forget}[args.cmd]
     return handler(cfg, args)
 
