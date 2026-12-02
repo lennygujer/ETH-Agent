@@ -177,7 +177,7 @@ def _parse_frame(cfg: Config, raw) -> dict | None:
 
 
 def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: threading.Lock) -> None:
-    from .chats import ChatStore, llm_title, simple_title
+    from .chats import ChatStore, generate_title, simple_title
     from .skills.explain import ACTIONS, crop_region, explain_region, material_path
 
     chats = ChatStore(cfg.data_dir / "chats.sqlite")
@@ -208,7 +208,7 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
         course = cfg.courses.get(c["course"] or "")
         return {"id": c["id"], "title": c["title"] or "Neuer Chat", "course": c["course"],
                 "course_name": course.name if course else None, "semester": course.semester if course else None,
-                "updated": c["updated"], "created": c["created"]}
+                "updated": c["updated"], "created": c["created"], "title_generated": bool(c.get("title_llm"))}
 
     # ------------------------------------------------------------------ Seiten
     @app.get("/app", response_class=HTMLResponse)
@@ -308,6 +308,23 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
         chats.set_title(chat_id, title, auto=False)
         return {"chat": chat_json(chats.get(chat_id))}
 
+    @app.post("/api/ui/chats/{chat_id}/title", dependencies=[Depends(require)])
+    def regenerate_title(chat_id: str) -> dict:
+        """Titel neu erzeugen (Knopf ↻ in der Seitenleiste). Gilt auch für umbenannte Chats."""
+        if chats.get(chat_id) is None:
+            raise HTTPException(404, "Chat nicht gefunden")
+        with busy:
+            chats.reset_title(chat_id)
+            with agent.usage.request("Titel") as rid:
+                title, err = generate_title(agent, chats, chat_id)
+            try:
+                agent.usage.finish_request(rid, fallback="Titel")
+            except Exception:
+                pass
+        if not title:
+            raise HTTPException(502, f"Titel nicht erzeugt: {err}")
+        return {"chat": chat_json(chats.get(chat_id))}
+
     @app.delete("/api/ui/chats/{chat_id}", dependencies=[Depends(require)])
     def delete_chat(chat_id: str) -> dict:
         if not chats.delete(chat_id):
@@ -393,18 +410,23 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
                     chats.set_course(chat_id, cid)
                     emit("chat", chat_json(chats.get(chat_id)))
 
-            if new and cfg.web_titles == "llm" and ans.llm is not None and ans.llm.ok:
-                emit("status", "Titel …")
-                ctx = f"[{Path(frame['path']).name}, S. {frame['page']}]" if frame else ""
-                with agent.usage.request("Titel") as rid:
-                    title = llm_title(agent, shown, display, context=ctx)
-                try:
-                    agent.usage.finish_request(rid, fallback="Titel")
-                except Exception:
-                    pass
-                if title:
-                    chats.set_title(chat_id, title, auto=True)
-                    emit("chat", chat_json(chats.get(chat_id)))
+            # Generierter Titel: bei jedem Chat ohne solchen (auch nach /learn, /check …), bis zu 3 Versuche.
+            # Scheitert der erste Versuch, klappt es bei einer der nächsten Nachrichten.
+            if cfg.web_titles == "llm" and chats.needs_title(chat_id):
+                emit("status", "Titel wird erzeugt …")
+                _make_title(chat_id, emit)
+
+        def _make_title(cid: str, emit) -> None:
+            with agent.usage.request("Titel") as rid:
+                title, err = generate_title(agent, chats, cid)
+            try:
+                agent.usage.finish_request(rid, fallback="Titel")
+            except Exception:
+                pass
+            if title:
+                emit("chat", chat_json(chats.get(cid)))
+            else:
+                emit("status", f"Titel nicht erzeugt ({err}) – nächster Versuch bei der nächsten Nachricht")
 
         return _stream(work)
 

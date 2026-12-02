@@ -19,10 +19,16 @@ Die Web-App läuft im selben Dienst wie die Schnittstelle für Open WebUI (`eth-
 Nach einer Frage zu einem Ausschnitt bleibt er als „bezieht sich auf“ angehängt: Nachfragen gehen weiter an diese
 Stelle. Mit ✕ am Vorschaubild wird daraus wieder ein normaler Chat.
 
-**Titel:** Jeder neue Chat bekommt sofort einen vorläufigen Titel (erste Worte bzw. Datei und Seite) und nach der
-ersten Antwort einen generierten (kurzer Codex-Aufruf, Denkaufwand niedrig; in `/verbrauch` als „Chat-Titel“).
-Mit `web_titles: simple` in `config.yaml` gibt es nur den kostenlosen Titel. Selbst umbenannte Chats werden nie
-überschrieben.
+**Titel:** Jeder neue Chat bekommt sofort einen vorläufigen Titel (erste Worte bzw. Datei und Seite). Nach der
+ersten Antwort erzeugt ein kurzer Codex-Aufruf (Denkaufwand niedrig, bis 180 s) einen passenden Titel – auch nach
+Befehlen wie `/learn` oder `/check`. Klappt das nicht (Limit, Zeitüberschreitung), steht der Grund in den
+Arbeitsschritten, und es wird bei den nächsten Nachrichten erneut versucht (höchstens 3-mal). In `/verbrauch`
+erscheinen diese Aufrufe als „Chat-Titel (Web-App)“.
+
+- **↻** neben einem Chat in der Seitenleiste erzeugt den Titel neu (auch für selbst umbenannte Chats).
+- Für alle bestehenden Chats auf einmal: `~/eth-agent/app/.venv/bin/eth-agent titel`
+- `web_titles: simple` in `config.yaml` schaltet die generierten Titel ab (nur die kostenlosen).
+- Selbst umbenannte Chats werden nie automatisch überschrieben.
 
 **Fach eines Chats:** beim Ausschnitt das Fach der Datei, sonst das Fach, in dem der Agent geantwortet hat (`/physik …`
 oder automatisch). Chats ohne erkennbares Fach stehen unter „Ohne Fach“.

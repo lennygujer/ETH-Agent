@@ -331,9 +331,10 @@ function renderChats() {
       const it = document.createElement("div");
       it.className = "item" + (S.chat && S.chat.id === c.id ? " active" : "");
       it.title = c.title;
-      it.innerHTML = `<span class="t">${esc(c.title)}</span><span class="acts"><button title="Umbenennen">✎</button><button title="Löschen">🗑</button></span>`;
+      it.innerHTML = `<span class="t">${esc(c.title)}</span><span class="acts"><button title="Titel neu erzeugen">↻</button><button title="Umbenennen">✎</button><button title="Löschen">🗑</button></span>`;
       it.onclick = () => openChat(c.id);
-      const [ren, del] = it.querySelectorAll(".acts button");
+      const [regen, ren, del] = it.querySelectorAll(".acts button");
+      regen.onclick = (e) => { e.stopPropagation(); regenTitle(c, it); };
       ren.onclick = (e) => { e.stopPropagation(); renameChat(c); };
       del.onclick = (e) => { e.stopPropagation(); deleteChat(c); };
       el.appendChild(it);
@@ -349,6 +350,15 @@ async function renameChat(c) {
   if (!t || !t.trim()) return;
   await api(`/api/ui/chats/${c.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: t.trim() }) });
   if (S.chat && S.chat.id === c.id) { S.chat.title = t.trim(); renderHead(); }
+  loadChats();
+}
+async function regenTitle(c, el) {
+  const t = el.querySelector(".t");
+  t.textContent = "Titel wird erzeugt …";
+  try {
+    const r = await (await api(`/api/ui/chats/${c.id}/title`, { method: "POST" })).json();
+    if (S.chat && S.chat.id === c.id) { S.chat = r.chat; renderHead(); }
+  } catch (e) { alert(e.message); }
   loadChats();
 }
 async function deleteChat(c) {

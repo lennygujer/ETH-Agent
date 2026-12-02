@@ -38,6 +38,12 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS messages_chat ON messages(chat_id, id);
 """
+# Spalten, die nach der ersten Version dazukamen (ALTER TABLE für bestehende chats.sqlite)
+MIGRATIONS = {
+    "title_llm": "ALTER TABLE chats ADD COLUMN title_llm INTEGER NOT NULL DEFAULT 0",     # 1 = generierter Titel
+    "title_tries": "ALTER TABLE chats ADD COLUMN title_tries INTEGER NOT NULL DEFAULT 0", # fehlgeschlagene Versuche
+}
+MAX_TITLE_TRIES = 3
 
 
 def _j(v) -> str | None:
@@ -55,6 +61,11 @@ class ChatStore:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.executescript(SCHEMA)
+        have = {r[1] for r in self.db.execute("PRAGMA table_info(chats)")}
+        for col, sql in MIGRATIONS.items():
+            if col not in have:
+                self.db.execute(sql)
+        self.db.commit()
         self.lock = threading.Lock()
 
     # ------------------------------------------------------------------ Chats
@@ -82,14 +93,49 @@ class ChatStore:
             rows = self.db.execute("SELECT * FROM chats ORDER BY updated DESC LIMIT ?", (limit,))
         return [dict(r) for r in rows]
 
-    def set_title(self, chat_id: str, title: str, *, auto: bool) -> None:
+    def set_title(self, chat_id: str, title: str, *, auto: bool, generated: bool = False) -> None:
         title = re.sub(r"\s+", " ", title).strip()[:120]
         with self.lock:
             if auto:   # automatische Titel nie über einen selbst gesetzten schreiben
-                self.db.execute("UPDATE chats SET title=? WHERE id=? AND title_auto=1", (title, chat_id))
+                self.db.execute("UPDATE chats SET title=?, title_llm=? WHERE id=? AND title_auto=1",
+                                (title, int(generated), chat_id))
             else:
                 self.db.execute("UPDATE chats SET title=?, title_auto=0 WHERE id=?", (title, chat_id))
             self.db.commit()
+
+    def reset_title(self, chat_id: str) -> None:
+        """Für „Titel neu erzeugen“: wieder automatisch, Versuche zurücksetzen."""
+        with self.lock:
+            self.db.execute("UPDATE chats SET title_auto=1, title_llm=0, title_tries=0 WHERE id=?", (chat_id,))
+            self.db.commit()
+
+    def title_failed(self, chat_id: str) -> None:
+        with self.lock:
+            self.db.execute("UPDATE chats SET title_tries = title_tries + 1 WHERE id=?", (chat_id,))
+            self.db.commit()
+
+    def needs_title(self, chat_id: str) -> bool:
+        """Noch kein generierter Titel, nicht selbst umbenannt, noch nicht zu oft gescheitert."""
+        c = self.get(chat_id)
+        return bool(c and c["title_auto"] and not c["title_llm"] and c["title_tries"] < MAX_TITLE_TRIES)
+
+    def untitled(self) -> list[dict]:
+        """Chats, die noch einen generierten Titel brauchen (für `eth-agent titel`)."""
+        rows = self.db.execute("SELECT * FROM chats WHERE title_auto=1 AND title_llm=0 ORDER BY updated DESC")
+        return [dict(r) for r in rows]
+
+    def first_exchange(self, chat_id: str) -> tuple[str, str, dict | None]:
+        """Erste Frage, erste Antwort und erster Rahmen – Grundlage für den Titel."""
+        q = a = ""
+        frame = None
+        for m in self.messages(chat_id):
+            if m["role"] == "user" and not q:
+                q, frame = m["text"], m["frame"]
+            elif m["role"] == "assistant" and q and not a:
+                a = m["text"]
+            if q and a:
+                break
+        return q, a, frame
 
     def set_course(self, chat_id: str, course: str | None) -> None:
         with self.lock:
@@ -172,25 +218,38 @@ Assistant (start): {answer}
 
 
 def clean_title(raw: str) -> str | None:
-    line = next((ln for ln in (raw or "").splitlines() if ln.strip()), "")
-    line = re.sub(r"^(titel|title)\s*:\s*", "", line.strip(), flags=re.I).strip(" \"'«»*#`.")
-    if not line or len(line) > 80:
+    """Antwort des Modells -> Titel. Entfernt Markdown, 'Titel:', Anführungszeichen; kürzt zu lange Titel."""
+    for line in (raw or "").splitlines():
+        t = re.sub(r"[*_`#>]+", "", line).strip()
+        t = re.sub(r"^(titel|title|vorschlag)\s*[:：-]\s*", "", t, flags=re.I).strip()
+        t = t.strip(" \"'«»„“”‘’.")
+        if t:
+            break
+    else:
         return None
-    return line
+    words = t.split()
+    if len(words) > 8 or len(t) > 70:
+        t = " ".join(words[:8])[:70].rstrip(" ,;:-")
+    return t or None
 
 
-def llm_title(agent, question: str, answer: str, *, context: str = "") -> str | None:
-    """Kurzer Titel mit dem günstigsten verfügbaren Modell (Codex, Denkaufwand niedrig)."""
+def llm_title(agent, question: str, answer: str, *, context: str = "",
+              timeout: int = 180) -> tuple[str | None, str | None]:
+    """Kurzer Titel mit dem günstigsten verfügbaren Modell (Codex, Denkaufwand niedrig).
+
+    Gibt (Titel, None) oder (None, Fehlertext) zurück."""
     from .agent.routing import est_tokens
     prompt = TITLE_PROMPT.replace("{question}", (context + " " + question).strip()[:600]) \
-                         .replace("{answer}", answer.strip()[:600])
+                         .replace("{answer}", (answer or "(no answer)").strip()[:600])
+    errors = []
     for name in ("codex", "claude"):
         p = agent.providers.get(name)
         if p is None or not p.available():
             continue
         try:
-            res = p.complete(prompt, timeout=60, effort="low" if name == "codex" else None)
-        except Exception:
+            res = p.complete(prompt, timeout=timeout, effort="low" if name == "codex" else None)
+        except Exception as e:
+            errors.append(f"{name}: {type(e).__name__}: {e}")
             continue
         try:
             agent.usage.record(res, skill="titel", rule="TITEL", prompt_tokens_est=est_tokens(prompt))
@@ -199,7 +258,22 @@ def llm_title(agent, question: str, answer: str, *, context: str = "") -> str | 
         if res.ok:
             t = clean_title(res.text)
             if t:
-                return t
-        if res.rate_limited:
-            continue
-    return None
+                return t, None
+            errors.append(f"{name}: unbrauchbare Antwort {res.text[:60]!r}")
+        else:
+            errors.append(f"{name}: {'Limit erreicht' if res.rate_limited else (res.error or 'Fehler')[:120]}")
+    return None, "; ".join(errors) or "kein Modell verfügbar"
+
+
+def generate_title(agent, chats: ChatStore, chat_id: str) -> tuple[str | None, str | None]:
+    """Titel aus der ersten Frage und Antwort des Chats erzeugen und speichern."""
+    q, a, frame = chats.first_exchange(chat_id)
+    if not q:
+        return None, "Chat ist leer"
+    ctx = f"[{Path(frame['path']).name}, S. {frame['page']}]" if frame else ""
+    title, err = llm_title(agent, q, a, context=ctx)
+    if title:
+        chats.set_title(chat_id, title, auto=True, generated=True)
+    else:
+        chats.title_failed(chat_id)
+    return title, err
