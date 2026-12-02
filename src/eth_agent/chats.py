@@ -169,6 +169,18 @@ class ChatStore:
             out.append(d)
         return out
 
+    def last_user(self, chat_id: str) -> dict | None:
+        """Letzte Nachricht des Benutzers – nur diese lässt sich bearbeiten bzw. neu beantworten."""
+        users = [m for m in self.messages(chat_id) if m["role"] == "user"]
+        return users[-1] if users else None
+
+    def delete_from(self, chat_id: str, message_id: int) -> int:
+        """Diese Nachricht und alle späteren löschen (für Bearbeiten / Neu generieren)."""
+        with self.lock:
+            cur = self.db.execute("DELETE FROM messages WHERE chat_id=? AND id>=?", (chat_id, message_id))
+            self.db.commit()
+            return cur.rowcount
+
     def history(self, chat_id: str) -> list[Turn]:
         return [Turn(m["role"], m["text"]) for m in self.messages(chat_id) if m["role"] in {"user", "assistant"}]
 

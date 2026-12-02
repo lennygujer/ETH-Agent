@@ -2,11 +2,11 @@
 
 Die Web-App läuft im selben Dienst wie die Schnittstelle für Open WebUI (`eth-agent serve`, Port 8100) unter `/app`.
 
-- **Links:** alle Chats, nach **Fach** gruppiert (neueste zuerst), mit Suche über Titel und Inhalt. Umbenennen ✎ und
-  Löschen 🗑 beim Darüberfahren. Gruppen lassen sich zuklappen.
+- **Links:** alle Chats, nach **Fach** gruppiert (neueste zuerst), mit Suche über Titel und Inhalt. Das Menü
+  „…“ neben einem Chat: *Titel neu erzeugen*, *Umbenennen*, *Löschen*. Gruppen lassen sich zuklappen.
 - **Mitte:** der Chat. Hier funktioniert alles wie in Open WebUI: Fragen, `/physik`, `/check` (mit Foto), `/learn`,
   `/diagnose`, `/lernkarte` (Mindmap wird gezeichnet) …
-- **＋ links in der Eingabe:**
+- **Plus-Knopf links in der Eingabe:**
   - *Ausschnitt aus Dokument*: Fach und PDF wählen → das Dokument öffnet sich rechts im Rahmen-Modus → Rahmen ziehen
     → der Ausschnitt hängt als Vorschaubild an der Eingabe. Dann *Versteh ich nicht*, *Schritt für Schritt*,
     *Intuition*, *Beispiel* klicken oder selbst etwas fragen.
@@ -17,7 +17,13 @@ Die Web-App läuft im selben Dienst wie die Schnittstelle für Open WebUI (`eth-
   Dokument an der richtigen Seite.
 
 Nach einer Frage zu einem Ausschnitt bleibt er als „bezieht sich auf“ angehängt: Nachfragen gehen weiter an diese
-Stelle. Mit ✕ am Vorschaubild wird daraus wieder ein normaler Chat.
+Stelle. Mit dem X am Vorschaubild wird daraus wieder ein normaler Chat.
+
+**Letzte Frage bearbeiten / neu generieren:** Unter der letzten Frage eines Chats steht *Bearbeiten*, unter der
+letzten Antwort *Neu generieren*. Beides ersetzt nur das letzte Paar aus Frage und Antwort; frühere Nachrichten
+bleiben unverändert (und lassen sich nicht bearbeiten). Rahmen und angehängte Bilder bleiben dabei erhalten. Wird die
+erste Frage eines Chats bearbeitet, wird auch der Titel neu erzeugt.
+Hinweis: Bei `/check`, `/learn` und `/diagnose` trägt jede neue Antwort wieder Belege in die Lernkarte ein.
 
 **Titel:** Jeder neue Chat bekommt sofort einen vorläufigen Titel (erste Worte bzw. Datei und Seite). Nach der
 ersten Antwort erzeugt ein kurzer Codex-Aufruf (Denkaufwand niedrig, bis 180 s) einen passenden Titel – auch nach
@@ -25,7 +31,7 @@ Befehlen wie `/learn` oder `/check`. Klappt das nicht (Limit, Zeitüberschreitun
 Arbeitsschritten, und es wird bei den nächsten Nachrichten erneut versucht (höchstens 3-mal). In `/verbrauch`
 erscheinen diese Aufrufe als „Chat-Titel (Web-App)“.
 
-- **↻** neben einem Chat in der Seitenleiste erzeugt den Titel neu (auch für selbst umbenannte Chats).
+- *Titel neu erzeugen* im Menü „…“ neben einem Chat (auch für selbst umbenannte Chats).
 - Für alle bestehenden Chats auf einmal: `~/eth-agent/app/.venv/bin/eth-agent titel`
 - `web_titles: simple` in `config.yaml` schaltet die generierten Titel ab (nur die kostenlosen).
 - Selbst umbenannte Chats werden nie automatisch überschrieben.
@@ -33,8 +39,9 @@ erscheinen diese Aufrufe als „Chat-Titel (Web-App)“.
 **Fach eines Chats:** beim Ausschnitt das Fach der Datei, sonst das Fach, in dem der Agent geantwortet hat (`/physik …`
 oder automatisch). Chats ohne erkennbares Fach stehen unter „Ohne Fach“.
 
-**Gespeichert** wird alles auf dem Server in `data/chats.sqlite` – also auf allen Geräten gleich. Bilder werden nicht
-gespeichert, nur ihre Anzahl; Ausschnitte werden bei Bedarf aus der PDF neu erzeugt (Cache in `data/cache/regions/`).
+**Gespeichert** wird alles auf dem Server in `data/chats.sqlite` – also auf allen Geräten gleich. Angehängte Bilder
+liegen in `data/chat_files/<chat>/` (verkleinert auf 2000 px) und werden mit dem Chat gelöscht. Ausschnitte werden bei
+Bedarf aus der PDF neu erzeugt (Cache in `data/cache/regions/`).
 
 Taste `R` schaltet den Rahmen-Modus ein oder aus. Auf dem Handy öffnet sich das Dokument im Vollbild und schliesst nach
 dem Rahmen-Ziehen von selbst.
