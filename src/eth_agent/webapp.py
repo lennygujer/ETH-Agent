@@ -283,6 +283,12 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
         return FileResponse(WEB_DIR / "fonts" / name, media_type="font/woff2",
                             headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
+    @app.get("/app/logo.svg")
+    def logo():
+        # Logo (Σ, Π, ∯ = ETH). Ohne Login, die Anmeldeseite und das Favicon brauchen es auch.
+        return FileResponse(WEB_DIR / "logo.svg", media_type="image/svg+xml",
+                            headers={"Cache-Control": "public, max-age=86400"})
+
     @app.get("/app/login", response_class=HTMLResponse)
     def login_page(error: str = ""):
         msg = '<p class="err">Schlüssel falsch.</p>' if error else ""

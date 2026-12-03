@@ -159,3 +159,14 @@ def test_fonts_served_without_login(course_dir):  # noqa: F811
     assert client.get("/app/fonts/Satoshi-LICENSE-FFL.txt").status_code == 404
     assert client.get("/app/fonts/..%2F..%2Fwebapp.py").status_code == 404
     assert "Satoshi" in client.get("/app/login").text
+
+
+def test_logo_served_without_login(course_dir):  # noqa: F811
+    client, _ = _client(make_cfg(course_dir))
+    r = client.get("/app/logo.svg")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
+    assert r.text.lstrip().startswith("<svg") and r.text.count("<path") == 3
+    assert "/app/logo.svg" in client.get("/app/login").text
+    _login(client)
+    page = client.get("/app").text
+    assert 'id="splash"' in page and 'rel="icon" href="/app/logo.svg"' in page
