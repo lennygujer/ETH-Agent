@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ETH-Agent – Anmelden</title>
+<link rel="icon" href="/app/logo.svg" type="image/svg+xml">
 <style>
   @font-face { font-family:"Satoshi"; src:url("/app/fonts/Satoshi-Variable.woff2") format("woff2");
                 font-weight:300 900; font-display:swap; }
@@ -12,6 +13,7 @@
   body { margin:0; min-height:100vh; display:grid; place-items:center; background:var(--c3); color:var(--ink);
          font:15px/1.5 "Satoshi", system-ui, -apple-system, "Segoe UI", sans-serif; }
   form { background:rgba(78,165,255,.07); border:1px solid var(--line); border-radius:14px; padding:28px; width:min(360px, 92vw); }
+  .logo { display:block; height:40px; width:auto; margin:0 0 18px; }
   h1 { font-size:20px; margin:0 0 4px; font-weight:700; color:var(--c1); }
   p { color:var(--muted); margin:0 0 18px; font-size:14px; }
   input { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:9px; background:var(--c3);
@@ -25,6 +27,7 @@
 </head>
 <body>
 <form method="post" action="/app/login">
+  <img class="logo" src="/app/logo.svg" alt="">
   <h1>ETH-Agent</h1>
   <p>Einmal mit dem Schlüssel aus <code>.env</code> (ETH_AGENT_API_KEY) anmelden. Das Gerät bleibt 30 Tage angemeldet.</p>
   <input type="password" name="key" placeholder="Schlüssel" autofocus autocomplete="current-password">
