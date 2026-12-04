@@ -558,6 +558,25 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
 
         return work
 
+    # ------------------------------------------------------------------ Einfügen (Ctrl+V, Hineinziehen)
+    @app.post("/api/ui/convert", dependencies=[Depends(require)])
+    async def convert(request: Request) -> dict:
+        """Eingefügte Datei (v. a. PDF) -> data:-URLs der Seiten, die die Oberfläche als Bild-Anhänge zeigt."""
+        form = await request.form()
+        blobs = [await v.read() for k, v in form.multi_items() if k.startswith("file") and hasattr(v, "read")]
+        blobs = [b for b in blobs if b]
+        if not blobs:
+            raise HTTPException(400, "Keine Datei erhalten")
+        if sum(len(b) for b in blobs) > 3 * MAX_IMAGE_BYTES:
+            raise HTTPException(413, "Datei zu gross")
+        try:
+            urls, notes = inbox_images(blobs)
+        except ValueError as e:
+            raise HTTPException(415, str(e))
+        except Exception:
+            raise HTTPException(415, "Datei konnte nicht gelesen werden")
+        return {"images": urls, "notes": notes}
+
     # ------------------------------------------------------------------ iOS-Kurzbefehl
     @app.post("/api/ui/inbox", dependencies=[Depends(require)])
     async def inbox(request: Request) -> dict:

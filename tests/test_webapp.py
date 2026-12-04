@@ -170,3 +170,23 @@ def test_logo_served_without_login(course_dir):  # noqa: F811
     _login(client)
     page = client.get("/app").text
     assert 'id="splash"' in page and 'rel="icon" href="/app/logo.svg"' in page
+
+
+def test_convert_pasted_pdf(course_dir):  # noqa: F811
+    client, _ = _client(make_cfg(course_dir))
+    doc = pymupdf.open()
+    for i in range(2):
+        doc.new_page().insert_text((72, 72), f"Seite {i + 1}")
+    pdf = doc.tobytes()
+    files = {"file": ("blatt.pdf", pdf, "application/pdf")}
+    assert client.post("/api/ui/convert", files=files).status_code == 401
+    _login(client)
+    r = client.post("/api/ui/convert", files=files)
+    assert r.status_code == 200
+    data = r.json()
+    assert len(data["images"]) == 2 and all(u.startswith("data:image/png;base64,") for u in data["images"])
+    r = client.post("/api/ui/convert", files={"file": ("x.docx", b"PK\x03\x04nope", "application/octet-stream")})
+    assert r.status_code == 415
+    assert client.post("/api/ui/convert", files={}).status_code in (400, 422)
+    page = client.get("/app").text
+    assert 'addEventListener("paste"' in page and "/api/ui/convert" in page

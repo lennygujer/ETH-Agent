@@ -158,6 +158,9 @@
                    box-shadow:0 1px 6px rgba(32,123,255,.08); }
   #attach { display:flex; flex-wrap:wrap; gap:8px; padding:2px 4px 6px; }
   #attach:empty { display:none; }
+  #attachNote { font-size:13px; color:var(--muted); padding:0 6px 6px; }
+  #attachNote:empty { display:none; }
+  body.dragging #composer .box { outline:2px dashed var(--c2); outline-offset:4px; border-radius:16px; }
   .chip { display:flex; align-items:center; gap:8px; border:1px solid var(--line); border-radius:12px; padding:4px 6px 4px 4px;
           background:var(--side); font-size:12.5px; max-width:100%; }
   .chip img { height:40px; max-width:120px; object-fit:cover; border-radius:7px; background:var(--c3); border:1px solid var(--line); cursor:pointer; }
@@ -280,6 +283,7 @@
     <div class="col">
       <div class="box">
         <div id="attach"></div>
+        <div id="attachNote" role="status"></div>
         <div id="quick"></div>
         <div class="row">
           <button id="plus" title="Ausschnitt aus Dokument oder Bild anhängen" data-icon="plus"></button>
@@ -293,9 +297,9 @@
   <div id="menu">
     <button data-do="picker"><span>Ausschnitt aus Dokument<small>Datei wählen, Rahmen ziehen</small></span></button>
     <button data-do="current" id="menuCurrent" style="display:none"><span>Neuer Rahmen im offenen Dokument<small id="menuCurrentName"></small></span></button>
-    <button data-do="image"><span>Bild anhängen<small>z. B. Foto deines Lösungswegs für /check</small></span></button>
+    <button data-do="image"><span>Datei anhängen<small>Bild, PDF oder Textdatei – auch mit Ctrl+V oder hineinziehen</small></span></button>
   </div>
-  <input type="file" id="fileinput" accept="image/*" multiple hidden>
+  <input type="file" id="fileinput" accept="image/*,application/pdf,.pdf,text/*,.txt,.md,.tex,.py,.csv,.json,.m,.c,.cpp,.h,.java,.js,.yaml,.yml" multiple hidden>
 </section>
 
 <aside id="doc">
@@ -814,12 +818,74 @@ menu.querySelectorAll("button").forEach(b => b.onclick = () => {
   else if (b.dataset.do === "image") $("#fileinput").click();
 });
 $("#fileinput").onchange = async (e) => {
-  for (const file of [...e.target.files].slice(0, 6)) {
-    try { S.images.push({ name: file.name, url: await shrinkImage(file) }); } catch {}
-  }
+  const files = [...e.target.files];
   e.target.value = "";
-  renderAttachments(); updateSend(); input.focus();
+  await addFiles(files);
 };
+
+/* Dateien per Ctrl+V oder Hineinziehen: Bilder und PDF-Seiten werden Anhänge, Textdateien landen im Eingabefeld */
+const TEXT_EXT = /\.(txt|md|tex|py|csv|json|m|c|cpp|h|java|js|ts|yaml|yml|log)$/i;
+const MAX_TEXT_FILE = 200 * 1024;
+let noteTimer = 0;
+function attachNote(msg) {
+  const n = $("#attachNote"); n.textContent = msg;
+  clearTimeout(noteTimer); noteTimer = setTimeout(() => { n.textContent = ""; }, 6000);
+}
+async function addFiles(files) {
+  const notes = [], texts = [];
+  for (const file of files) {
+    const name = file.name || "Bild aus Zwischenablage";
+    if (S.images.length >= 6 && !isText(file)) { notes.push("Höchstens 6 Bilder pro Nachricht"); break; }
+    try {
+      if (file.type.startsWith("image/")) {
+        S.images.push({ name, url: await shrinkImage(file) });
+      } else if (file.type === "application/pdf" || /\.pdf$/i.test(name)) {
+        const fd = new FormData(); fd.append("file", file, name);
+        const r = await fetch("/api/ui/convert", { method: "POST", body: fd });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw Object.assign(new Error(data.detail || "PDF konnte nicht gelesen werden"), { ours: true });
+        data.images.forEach((url, k) => { if (S.images.length < 6) S.images.push({ name: `${name} · S. ${k + 1}`, url }); });
+        notes.push(...(data.notes || []));
+      } else if (isText(file)) {
+        if (file.size > MAX_TEXT_FILE) { notes.push(`${name} ist zu gross für das Eingabefeld`); continue; }
+        texts.push(`${name}:\n\`\`\`\n${(await file.text()).trimEnd()}\n\`\`\``);
+      } else {
+        notes.push(`${name}: Dateityp wird nicht unterstützt (Bild, PDF oder Textdatei)`);
+      }
+    } catch (err) {
+      notes.push(`${name}: ${err.ours ? err.message : "konnte nicht gelesen werden"}`);
+    }
+  }
+  if (texts.length) {
+    input.value = (input.value.trimEnd() ? input.value.trimEnd() + "\n\n" : "") + texts.join("\n\n");
+    autosize();
+  }
+  if (notes.length) attachNote([...new Set(notes)].join(" · "));
+  renderAttachments(); updateSend(); input.focus();
+}
+function isText(file) { return file.type.startsWith("text/") || file.type === "application/json" || TEXT_EXT.test(file.name || ""); }
+
+document.addEventListener("paste", (e) => {
+  const cb = e.clipboardData; if (!cb) return;
+  const files = [...cb.files];
+  if (!files.length) return;
+  // Aus Word oder einer Webseite kopierter Text bringt oft zusätzlich ein Bild mit: dann bleibt es beim Text
+  if ((cb.getData("text/plain") || "").trim() && cb.types.includes("text/html")) return;
+  const t = e.target;
+  if (t !== input && t.closest && t.closest("input, textarea, [contenteditable]")) return;  // z. B. Suche, Titel
+  e.preventDefault();
+  addFiles(files);
+});
+let dragDepth = 0;
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+document.addEventListener("dragenter", (e) => { if (hasFiles(e)) { dragDepth++; document.body.classList.add("dragging"); } });
+document.addEventListener("dragleave", (e) => { if (hasFiles(e) && --dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); } });
+document.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+document.addEventListener("drop", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove("dragging");
+  addFiles([...e.dataTransfer.files]);
+});
 async function shrinkImage(file) {
   // Fotos vom Handy verkleinern (spart Upload und Tokens), Handschrift bleibt lesbar
   const url = URL.createObjectURL(file);
