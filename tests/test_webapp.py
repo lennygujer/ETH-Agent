@@ -190,3 +190,56 @@ def test_convert_pasted_pdf(course_dir):  # noqa: F811
     assert client.post("/api/ui/convert", files={}).status_code in (400, 422)
     page = client.get("/app").text
     assert 'addEventListener("paste"' in page and "/api/ui/convert" in page
+
+
+def _png_data_url() -> str:
+    import base64
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 8, 8), False)
+    return "data:image/png;base64," + base64.b64encode(pix.tobytes("png")).decode()
+
+
+def test_text_pdf_becomes_document(course_dir):  # noqa: F811
+    client, _ = _client(make_cfg(course_dir))
+    _login(client)
+    doc = pymupdf.open()
+    for i in range(3):
+        doc.new_page().insert_textbox(pymupdf.Rect(50, 50, 550, 800),
+                                      f"Aufgabe {i + 1}: Berechne die Energie im Potentialtopf. " * 8)
+    r = client.post("/api/ui/convert", files={"file": ("serie3.pdf", doc.tobytes(), "application/pdf")})
+    data = r.json()
+    assert r.status_code == 200 and data["images"] == []
+    assert data["docs"][0]["name"] == "serie3.pdf" and data["docs"][0]["pages"] == 3
+    assert "--- Seite 2 ---" in data["docs"][0]["text"]
+
+
+def test_attachments_stay_in_chat_context(course_dir):  # noqa: F811
+    codex = FakeProvider("codex", reply="Verstanden.")
+    client, _ = _client(make_cfg(course_dir), codex=codex)
+    _login(client)
+
+    def last_answer_call():       # der Titel-Aufruf zählt nicht
+        i = max(k for k, p in enumerate(codex.prompts) if "Write a title" not in p)
+        return codex.prompts[i], codex.images[i]
+
+    r = client.post("/api/ui/send", json={"text": "Hier mein Blatt und mein Lösungsweg",
+                                          "images": [_png_data_url()],
+                                          "docs": [{"name": "serie3.pdf", "text": "Aufgabe 7: Zeige, dass E_n = n^2 gilt."}]})
+    ev = _events(r)
+    chat = next(e for e in ev if e["type"] == "chat")
+    chat_id = (chat.get("chat") or chat)["id"]
+    user = next(e for e in ev if e["type"] == "user")
+    assert user["meta"]["docs"][0]["name"] == "serie3.pdf" and len(user["meta"]["files"]) == 1
+    prompt, imgs = last_answer_call()
+    assert "Aufgabe 7: Zeige" in prompt and imgs
+    first_img = imgs[-1]
+    # Folgenachricht ohne Anhang: Dokument und Bild sind weiterhin im Kontext
+    r = client.post("/api/ui/send", json={"chat_id": chat_id, "text": "Was verlangt Aufgabe 7 genau?"})
+    assert _events(r)[-1]["type"] == "done"
+    prompt, imgs = last_answer_call()
+    assert "Documents the student attached in this chat" in prompt and "Aufgabe 7: Zeige" in prompt
+    assert "[attached: 1 image(s), document 'serie3.pdf']" in prompt
+    assert imgs and first_img in imgs
+    # Nur Anhang, kein Text: wird trotzdem beantwortet
+    r = client.post("/api/ui/send", json={"chat_id": chat_id, "docs": [{"name": "notiz.txt", "text": "Kurze Notiz"}]})
+    assert _events(r)[-1]["type"] == "done"
+    assert "Kurze Notiz" in last_answer_call()[0]

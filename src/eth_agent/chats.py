@@ -181,8 +181,23 @@ class ChatStore:
             self.db.commit()
             return cur.rowcount
 
-    def history(self, chat_id: str) -> list[Turn]:
-        return [Turn(m["role"], m["text"]) for m in self.messages(chat_id) if m["role"] in {"user", "assistant"}]
+    def history(self, chat_id: str, folder: Path | None = None) -> list[Turn]:
+        """Verlauf für das Modell. Mit folder (Dateiordner des Chats) samt angehängten Bildern und Dokumenten,
+        damit sie im Kontext bleiben."""
+        out = []
+        for m in self.messages(chat_id):
+            if m["role"] not in {"user", "assistant"}:
+                continue
+            t = Turn(m["role"], m["text"])
+            meta = m["meta"] or {}
+            if folder is not None and m["role"] == "user":
+                t.images = [str(folder / n) for n in meta.get("files") or [] if (folder / n).is_file()]
+                for d in meta.get("docs") or []:
+                    p = folder / str(d.get("file") or "")
+                    if d.get("file") and p.is_file():
+                        t.docs.append((str(d.get("name") or "Dokument"), p.read_text(encoding="utf-8", errors="replace")))
+            out.append(t)
+        return out
 
     def frames(self, course: str, path: str) -> list[dict]:
         """Alle Rahmen in einer Datei (über alle Chats) – für die Markierungen in der PDF."""
