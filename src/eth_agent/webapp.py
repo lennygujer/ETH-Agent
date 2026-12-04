@@ -434,6 +434,8 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
         if chat_id and chats.get(chat_id) is None:
             raise HTTPException(404, "Chat nicht gefunden")
         image_urls = body.get("images") or []
+        # Bilder einer früheren Nachricht dieses Chats, die als Kontext angehängt bleiben ("bezieht sich auf")
+        context_files = [str(n) for n in (body.get("context_files") or []) if _FILE_NAME.match(str(n))][:MAX_IMAGES]
         reuse_files: list[str] = []
         last = None
         if mode:
@@ -445,6 +447,7 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
             lmeta = last["meta"] or {}
             frame = last["frame"]
             reuse_files = list(lmeta.get("files") or [])
+            context_files = list(lmeta.get("context_files") or [])
             image_urls = []
             old_q = lmeta.get("question")
             if old_q is None:   # ältere Nachrichten: Aktion ohne eigene Frage steht als Beschriftung im Text
@@ -487,10 +490,22 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
             folder = files_dir(chat_id)
             names = reuse_files or save_images(image_urls, folder)
             images = [str(folder / n) for n in names if (folder / n).is_file()]
+            prior = chats.history(chat_id)
+            ctx = [n for n in context_files if (folder / n).is_file()] if not names else []
+            if not names and not ctx and not frame:
+                # Antwort auf die /check-Rückfrage ("1 e"): Foto der /check-Nachricht automatisch wieder mitschicken
+                from .skills.check import check_continuation
+                if check_continuation(text, prior) is not None:
+                    ctx = next((list(m["meta"].get("files") or []) for m in reversed(chats.messages(chat_id))
+                                if m["role"] == "user" and (m["meta"] or {}).get("files")), [])
+            if ctx:
+                images = [str(folder / n) for n in ctx if (folder / n).is_file()]
             shown = text or (ACTIONS[action][0] if frame else "")
             meta = {"question": text}
             if names:
                 meta.update(images=len(names), files=names)
+            if ctx:
+                meta["context_files"] = ctx
             umid = chats.add_message(chat_id, "user", shown, frame=frame, action=action if frame else None, meta=meta)
             emit("user", {"id": umid, "text": shown, "frame": frame, "meta": meta})
             if new or (mode == "edit" and (chats.get(chat_id) or {}).get("title_auto") and
@@ -499,7 +514,7 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
                 chats.set_title(chat_id, simple_title(text, file_name=fname, page=frame["page"] if frame else None,
                                                       action_label=ACTIONS[action][0] if frame else ""), auto=True)
             emit("chat", chat_json(chats.get(chat_id)))
-            history = chats.history(chat_id)[:-1]       # ohne die eben gespeicherte Nachricht
+            history = prior                             # ohne die eben gespeicherte Nachricht
             if mode and names and not images:
                 emit("status", "Angehängte Bilder sind nicht mehr vorhanden – ohne Bild")
 

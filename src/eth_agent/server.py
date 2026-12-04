@@ -176,6 +176,7 @@ def create_app(cfg: Config, agent: Agent, api_key: str | None) -> FastAPI:
 
         history: list[Turn] = []
         last_text, last_images = "", []
+        earlier_images: list[str] = []      # Bilder der letzten früheren Nachricht mit Bild
         for i, m in enumerate(messages):
             role = m.get("role")
             if role not in {"user", "assistant"}:
@@ -186,7 +187,14 @@ def create_app(cfg: Config, agent: Agent, api_key: str | None) -> FastAPI:
             if i == len(messages) - 1 and role == "user":
                 last_text, last_images = text, images
             else:
+                if role == "user" and images:
+                    earlier_images = images
                 history.append(Turn(role, clean_assistant(text) if role == "assistant" else text))
+        if not last_images and earlier_images:
+            # Antwort auf die /check-Rückfrage ("1 e"): das Foto aus der /check-Nachricht wieder mitschicken
+            from .skills.check import check_continuation
+            if check_continuation(last_text, history) is not None:
+                last_images = earlier_images
         cid = f"chatcmpl-{uuid.uuid4().hex[:24]}"
 
         if is_helper_task(last_text):

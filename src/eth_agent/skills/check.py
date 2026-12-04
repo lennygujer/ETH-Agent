@@ -68,6 +68,84 @@ def parse_input(text: str) -> CheckInput:
     return CheckInput(first.strip(), rest.strip(), reveal)
 
 
+# --- Fortsetzung nach einer Rückfrage ("Welche Aufgabe aus Ex_9.pdf?" -> "1 e") ------------------------------
+_CLARIFY = re.compile(r"Welche Aufgabe aus \*\*(.+?)\*\*\?|In \*\*(.+?)\*\* gibt es keine Aufgabe")
+_CHECK_CMD = re.compile(r"^\s*(?:[/!][\wäöüÄÖÜ-]+\s+)*?[/!]check\b[ \t]*", re.I)
+_SUBREF = re.compile(r"^\s*(?:(?:aufgabe|aufg\.?|task|problem|nr\.?|teil)\s*)?(\d{1,2}(?:\.\d{1,2}){0,2})\s*\)?\s*"
+                     r"([a-h])?\)?(?=[\s.,:;!?)]|$)\s*[.,:;)]?\s*(.*)$", re.I | re.S)
+_TASK_NO = re.compile(r"\b(?:aufgabe|aufg\.?|problem|task|nr\.?)\s*\d{1,2}(?:\.\d{1,2}){0,2}\s*[a-h]?\)?", re.I)
+
+
+def check_continuation(message: str, history: list) -> str | None:
+    """Ist die Nachricht die Antwort auf eine /check-Rückfrage nach der Aufgabe? Dann der vollständige Befehl.
+
+    Beispiel: '/p2 /check ex_9' -> 'Welche Aufgabe aus **Ex_9.pdf**? …' -> '1 e'  ==>  '/check ex_9 Aufgabe 1e'.
+    Der ursprüngliche Lösungsweg (Text unter /check) und --loesung bleiben erhalten."""
+    if not message.strip() or message.lstrip().startswith(("/", "!", "@")):
+        return None
+    last_bot = next((t for t in reversed(history) if t.role == "assistant"), None)
+    if last_bot is None or not _CLARIFY.search(last_bot.text):
+        return None
+    orig = None
+    for t in reversed(history):
+        if t.role == "user":
+            m = _CHECK_CMD.match(t.text)
+            if m:
+                orig = t.text[m.end():]
+            break
+    if orig is None:
+        return None
+    m = _SUBREF.match(message.strip())
+    if not m or len(message.strip()) > 200:
+        return None
+    num, part, rest = m.group(1), (m.group(2) or "").lower(), (m.group(3) or "").strip()
+    inp = parse_input(orig)
+    base = re.sub(r"\s{2,}", " ", _TASK_NO.sub("", inp.task)).strip()
+    cmd = f"/check {base} Aufgabe {num}{part}".rstrip()
+    attempt = "\n".join(x for x in (inp.attempt, rest) if x)
+    return cmd + (f"\n{attempt}" if attempt else "") + (" --loesung" if inp.reveal else "")
+
+
+IDENTIFY_PROMPT = """The student photographed their own work on an exercise sheet and wants it checked. Below are the
+problems of the sheet "{file}". Look at the attached image(s) and decide which problem and sub-task the student
+worked on (the handwritten work, not just a printed sheet).
+
+{problems}
+
+Answer with JSON only: {{"problem": "<number, e.g. 1 or 2.3>", "part": "<letter or empty>", "confidence": <0..1>}}.
+If you cannot tell, answer {{"problem": null}}."""
+
+
+def identify_problem(agent: "Agent", chunks: list[ChunkRow], images: list[str]) -> tuple[str, str] | None:
+    """Welche Aufgabe (und Teilaufgabe) zeigt das Foto? Ein kurzer Codex-Aufruf mit Bild."""
+    from ..agent.routing import est_tokens
+    groups: dict[str, list[ChunkRow]] = {}
+    for c in chunks:
+        if c.problem_no:
+            groups.setdefault(c.problem_no.split(".")[0], []).append(c)
+    if not groups or not images:
+        return None
+    p = agent.providers.get("codex")
+    if p is None or not p.available() or not getattr(p, "supports_images", False):
+        return None
+    problems = "\n\n".join(f"### Problem {n}\n" + " ".join(c.text for c in cs)[:900]
+                            for n, cs in sorted(groups.items(), key=lambda x: (len(x[0]), x[0])))
+    prompt = IDENTIFY_PROMPT.replace("{file}", chunks[0].file_name).replace("{problems}", problems)
+    res = p.complete(prompt, timeout=agent.cfg.models.timeout_s, effort="low", images=images)
+    agent.usage.record(res, skill="check", rule="check-erkennen", prompt_tokens_est=est_tokens(prompt))
+    if not res.ok:
+        return None
+    m = re.search(r"\{.*\}", res.text, re.S)
+    try:
+        data = json.loads(m.group(0)) if m else {}
+    except json.JSONDecodeError:
+        return None
+    num = str(data.get("problem") or "").strip()
+    if not num or num.split(".")[0] not in groups or float(data.get("confidence") or 0) < 0.5:
+        return None
+    return num, str(data.get("part") or "").strip().lower()[:1]
+
+
 @dataclass
 class Solution:
     provider: str
@@ -255,9 +333,19 @@ def run_check(agent: "Agent", text: str, *, course_id: str | None = None, images
                               " Ich erkenne dort keine nummerierten Aufgaben – falls die Datei schon länger "
                               "indexiert ist: `eth-agent index --course <fach> --force` liest sie neu ein.")
                            + " Alternativ: Aufgabentext, dann `---`, dann dein Versuch.")
+    if ref is not None and ref.kind == "datei" and not ref.problem_no and images and ref.chunks:
+        # Nur die Datei genannt, aber ein Foto dabei: Aufgabe auf dem Bild erkennen statt nachzufragen
+        say("Erkenne die Aufgabe auf dem Bild …")
+        found = identify_problem(agent, ref.chunks, images)
+        if found:
+            num, part = found
+            say(f"Erkannt: Aufgabe {num}{part}")
+            inp = CheckInput(f"{inp.task} Aufgabe {num}{part}", inp.attempt, inp.reveal)
+            ref = resolve(agent.store, course.id, inp.task, lambda n: agent.learner.plan_item(course.id, n))
     if ref is not None and ref.kind == "datei" and not ref.problem_no:
         return CheckReport(inp.task, False, f"Welche Aufgabe aus **{ref.chunks[0].file_name if ref.chunks else inp.task}"
-                                            f"**? Z. B. `/check {inp.task} Aufgabe 2`.")
+                                            f"**? Antworte einfach mit der Nummer, z. B. `1e` – dein Bild bleibt "
+                                            f"dabei.")
     problem_chunks: list[ChunkRow] = ref.chunks if ref and ref.chunks else []
     figs: list[str] = []
     official: list[ChunkRow] = agent.store.solution_for(problem_chunks[0]) if problem_chunks else []
