@@ -479,6 +479,13 @@ class Agent:
             holder["course"] = self.cfg.courses.get(cid) if cid else None
             return Answer(text, Route("PROBE", "probe", message), status=list(status), prerendered=True)
 
+        # Antwort auf die /check-Rückfrage "Welche Aufgabe?" ("1 e") -> vollständiger /check-Befehl
+        from ..skills.check import check_continuation
+        cont = check_continuation(message, history)
+        if cont is not None:
+            status.append("Fortsetzung von /check: " + cont.splitlines()[0])
+            message = cont
+
         course, message, early = self.select_course(message, history, course_id)
         holder["course"] = course
         if early is not None:

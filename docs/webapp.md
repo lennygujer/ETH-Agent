@@ -16,6 +16,13 @@ Die Web-App läuft im selben Dienst wie die Schnittstelle für Open WebUI (`eth-
   aktuelle Chat orange). Klick auf eine Markierung öffnet den zugehörigen Chat. Quellen in Antworten öffnen das
   Dokument an der richtigen Seite.
 
+Bilder bleiben genauso angehängt: Nach einer Nachricht mit Foto steht in der Eingabe „bezieht sich auf: dein Bild“.
+Folgefragen wie „Stimmt es, was ich gemacht habe?“ schicken das Foto wieder mit (X entfernt es).
+
+**`/check` mit Foto:** `/check Ex_9` plus Foto genügt – der Agent erkennt die (Teil-)Aufgabe auf dem Bild (kurzer
+Codex-Aufruf). Ist das nicht eindeutig, fragt er nach; die Antwort „1e“ setzt die Korrektur mit demselben Foto fort.
+Das gilt auch in Open WebUI.
+
 Nach einer Frage zu einem Ausschnitt bleibt er als „bezieht sich auf“ angehängt: Nachfragen gehen weiter an diese
 Stelle. Mit dem X am Vorschaubild wird daraus wieder ein normaler Chat.
 
