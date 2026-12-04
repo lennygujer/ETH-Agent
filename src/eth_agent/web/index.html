@@ -102,6 +102,12 @@
   .msg.user .editbox button { border:1px solid var(--line); background:var(--bg); border-radius:8px; padding:5px 12px; cursor:pointer; }
   .msg.user .editbox button.primary { background:var(--c1); color:var(--c3); border-color:var(--c1); }
   .msg.user .upimgs { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; margin-bottom:6px; }
+  .msg.user .updocs { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; margin-bottom:6px; }
+  .msg.user .updocs a { font-size:13px; color:var(--ink); text-decoration:none; border:1px solid var(--line); border-radius:10px;
+                         padding:6px 10px; background:var(--soft); }
+  .msg.user .updocs a:hover { border-color:var(--c2); }
+  .chip .doc { width:40px; height:40px; border-radius:7px; border:1px solid var(--line); display:grid; place-items:center;
+               font-size:11px; font-weight:700; color:var(--c1); background:var(--c3); }
   .msg.user .upimgs img { max-height:120px; max-width:200px; border-radius:10px; border:1px solid var(--line); cursor:pointer; }
   #side .bottom { border-top:1px solid var(--line); padding:8px 14px; font-size:12px; display:flex; justify-content:space-between; }
   #side .bottom a { color:var(--muted); text-decoration:none; }
@@ -353,6 +359,7 @@ const S = {
   courses: [], chats: [], chat: null,      // chat = {id, title, course, ...}
   frame: null,                              // angehängter Rahmen {course, path, page, rect, sticky}
   images: [],                               // [{url, name}]
+  docs: [],                                 // [{name, text, pages}] – Text aus PDF oder Textdatei, bleibt im Chat-Kontext
   ctxFiles: [],                             // Bilder einer früheren Nachricht, die als Kontext angehängt bleiben
   busy: false, doc: null, scale: null, marks: [],
 };
@@ -576,6 +583,17 @@ function addUser(m) {
     m.localImages.forEach(u => { const img = document.createElement("img"); img.src = u; img.alt = "Bild"; box.appendChild(img); });
     d.appendChild(box);
   }
+  const docs = (m.meta && m.meta.docs) || m.localDocs || [];
+  if (docs.length) {
+    const box = document.createElement("div"); box.className = "updocs";
+    for (const doc of docs) {
+      const a = document.createElement("a");
+      a.textContent = doc.name;
+      if (doc.file && S.chat) { a.href = `/api/ui/chats/${S.chat.id}/files/${doc.file}`; a.target = "_blank"; a.title = "Erkannten Text öffnen"; }
+      box.appendChild(a);
+    }
+    d.appendChild(box);
+  }
   if (!files.length && m.meta && m.meta.context_files && m.meta.context_files.length) {
     const c = document.createElement("div"); c.className = "framecap"; c.textContent = "bezieht sich auf das Bild oben";
     d.appendChild(c);
@@ -638,26 +656,27 @@ input.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
 });
 $("#sendbtn").onclick = () => send();
-function updateSend() { $("#sendbtn").disabled = S.busy || !(input.value.trim() || (S.frame && !S.frame.sticky) || S.images.length); }
+function updateSend() { $("#sendbtn").disabled = S.busy || !(input.value.trim() || (S.frame && !S.frame.sticky) || S.images.length || S.docs.length); }
 
 async function send(action, opts = {}) {
   if (S.busy) return;
   const mode = opts.mode || "";
   let text = mode ? (opts.text || "") : input.value.trim();
   const frame = mode ? null : S.frame;
-  if (!mode && !text && !action && !(frame && !frame.sticky) && !S.images.length) return;
+  if (!mode && !text && !action && !(frame && !frame.sticky) && !S.images.length && !S.docs.length) return;
   if (frame && !text && !action) action = "erklaeren";
   S.busy = true; document.body.classList.add("busy"); updateSend();
   const images = mode ? [] : S.images.map(i => i.url);
+  const docs = mode ? [] : S.docs.map(d => ({ name: d.name, text: d.text }));
   const f = frame ? { course: frame.course, path: frame.path, page: frame.page, rect: frame.rect } : null;
   let optimistic = null;
   if (mode) {
     dropFromLastUser();                 // letzte Frage + Antwort verschwinden, der Server schickt sie neu
   } else {
     const label = text || (action ? (ACTIONS.find(a => a[0] === action) || [, action])[1] : "");
-    optimistic = addUser({ text: label, frame: f && !frame.sticky ? f : null, localImages: images });
+    optimistic = addUser({ text: label, frame: f && !frame.sticky ? f : null, localImages: images, localDocs: docs });
     input.value = ""; autosize();
-    S.images = []; if (frame) frame.sticky = true;
+    S.images = []; S.docs = []; if (frame) frame.sticky = true;
     renderAttachments();
   }
   scrollDown(true);
@@ -670,7 +689,7 @@ async function send(action, opts = {}) {
   scrollDown(true);
 
   const body = mode ? { chat_id: S.chat.id, mode, text }
-                    : { chat_id: S.chat ? S.chat.id : null, text, images, frame: f,
+                    : { chat_id: S.chat ? S.chat.id : null, text, images, docs, frame: f,
                         context_files: images.length ? [] : S.ctxFiles,
                         action: f ? (action || (text ? "frage" : "erklaeren")) : undefined };
   let answer = null, error = null, userMsg = null;
@@ -755,7 +774,7 @@ function startEdit(u) {
   const ta = box.querySelector("textarea");
   ta.value = u.dataset.q || "";
   const hidden = [...u.children];
-  hidden.forEach(c => { if (!c.classList.contains("frameimg") && !c.classList.contains("framecap") && !c.classList.contains("upimgs")) c.style.display = "none"; });
+  hidden.forEach(c => { if (!c.classList.contains("frameimg") && !c.classList.contains("framecap") && !c.classList.contains("upimgs") && !c.classList.contains("updocs")) c.style.display = "none"; });
   u.appendChild(box);
   ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
   const cancel = () => { box.remove(); hidden.forEach(c => c.style.display = ""); };
@@ -763,7 +782,7 @@ function startEdit(u) {
   cb.onclick = cancel;
   sb.onclick = () => {
     const t = ta.value.trim();
-    const hasFrame = !!u.querySelector(".frameimg"), hasImg = !!u.querySelector(".upimgs");
+    const hasFrame = !!u.querySelector(".frameimg"), hasImg = !!u.querySelector(".upimgs, .updocs");
     if (!t && !hasFrame && !hasImg) return;
     send(null, { mode: "edit", text: t });
   };
@@ -780,7 +799,7 @@ function setFrame(f, sticky = false) {
   updateSend();
   paintMarks();
 }
-function clearAttachments() { S.frame = null; S.images = []; S.ctxFiles = []; renderAttachments(); updateSend(); }
+function clearAttachments() { S.frame = null; S.images = []; S.docs = []; S.ctxFiles = []; renderAttachments(); updateSend(); }
 
 function renderAttachments() {
   const box = $("#attach"); box.innerHTML = "";
@@ -815,6 +834,14 @@ function renderAttachments() {
     c.querySelector("button").onclick = () => { S.images.splice(i, 1); renderAttachments(); updateSend(); };
     box.appendChild(c);
   });
+  S.docs.forEach((d, i) => {
+    const c = document.createElement("div"); c.className = "chip";
+    const kind = /\.pdf$/i.test(d.name) ? "PDF" : "TXT";
+    const info = d.pages ? `${d.pages} Seite${d.pages === 1 ? "" : "n"} · Text` : `${Math.max(1, Math.round(d.text.length / 1000))}k Zeichen`;
+    c.innerHTML = `<span class="doc">${kind}</span><span class="lbl">${esc(d.name)}<small>${info}</small></span><button title="Entfernen">${icon("x")}</button>`;
+    c.querySelector("button").onclick = () => { S.docs.splice(i, 1); renderAttachments(); updateSend(); };
+    box.appendChild(c);
+  });
 }
 
 /* + Menü */
@@ -842,7 +869,7 @@ $("#fileinput").onchange = async (e) => {
   await addFiles(files);
 };
 
-/* Dateien per Ctrl+V oder Hineinziehen: Bilder und PDF-Seiten werden Anhänge, Textdateien landen im Eingabefeld */
+/* Dateien per Ctrl+V oder Hineinziehen: Bilder werden Bild-Anhänge, PDFs und Textdateien Dokumente (Text bleibt im Chat-Kontext) */
 const TEXT_EXT = /\.(txt|md|tex|py|csv|json|m|c|cpp|h|java|js|ts|yaml|yml|log)$/i;
 const MAX_TEXT_FILE = 200 * 1024;
 let noteTimer = 0;
@@ -851,10 +878,10 @@ function attachNote(msg) {
   clearTimeout(noteTimer); noteTimer = setTimeout(() => { n.textContent = ""; }, 6000);
 }
 async function addFiles(files) {
-  const notes = [], texts = [];
+  const notes = [];
   for (const file of files) {
     const name = file.name || "Bild aus Zwischenablage";
-    if (S.images.length >= 6 && !isText(file)) { notes.push("Höchstens 6 Bilder pro Nachricht"); break; }
+    if (S.images.length >= 6 && file.type.startsWith("image/")) { notes.push("Höchstens 6 Bilder pro Nachricht"); break; }
     try {
       if (file.type.startsWith("image/")) {
         S.images.push({ name, url: await shrinkImage(file) });
@@ -864,10 +891,11 @@ async function addFiles(files) {
         const data = await r.json().catch(() => ({}));
         if (!r.ok) throw Object.assign(new Error(data.detail || "PDF konnte nicht gelesen werden"), { ours: true });
         data.images.forEach((url, k) => { if (S.images.length < 6) S.images.push({ name: `${name} · S. ${k + 1}`, url }); });
+        (data.docs || []).forEach(doc => addDoc(doc, notes));
         notes.push(...(data.notes || []));
       } else if (isText(file)) {
-        if (file.size > MAX_TEXT_FILE) { notes.push(`${name} ist zu gross für das Eingabefeld`); continue; }
-        texts.push(`${name}:\n\`\`\`\n${(await file.text()).trimEnd()}\n\`\`\``);
+        if (file.size > MAX_TEXT_FILE) { notes.push(`${name} ist zu gross`); continue; }
+        addDoc({ name, text: (await file.text()).trimEnd() }, notes);
       } else {
         notes.push(`${name}: Dateityp wird nicht unterstützt (Bild, PDF oder Textdatei)`);
       }
@@ -875,12 +903,13 @@ async function addFiles(files) {
       notes.push(`${name}: ${err.ours ? err.message : "konnte nicht gelesen werden"}`);
     }
   }
-  if (texts.length) {
-    input.value = (input.value.trimEnd() ? input.value.trimEnd() + "\n\n" : "") + texts.join("\n\n");
-    autosize();
-  }
   if (notes.length) attachNote([...new Set(notes)].join(" · "));
   renderAttachments(); updateSend(); input.focus();
+}
+function addDoc(doc, notes) {
+  if (!doc.text || !doc.text.trim()) { notes.push(`${doc.name}: kein Text gefunden`); return; }
+  if (S.docs.length >= 5) { notes.push("Höchstens 5 Dokumente pro Nachricht"); return; }
+  S.docs.push(doc);
 }
 function isText(file) { return file.type.startsWith("text/") || file.type === "application/json" || TEXT_EXT.test(file.name || ""); }
 

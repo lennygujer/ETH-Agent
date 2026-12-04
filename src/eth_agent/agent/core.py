@@ -70,6 +70,61 @@ CONTEXT_BUDGET = 12_000   # Tokens Kursmaterial pro Cloud-Aufruf (v4)
 class Turn:
     role: str      # "user" | "assistant"
     text: str
+    images: list[str] = field(default_factory=list)              # Pfade angehängter Bilder (nur Web-App)
+    docs: list[tuple[str, str]] = field(default_factory=list)   # angehängte Dokumente: (Name, Text)
+
+
+MAX_CONTEXT_IMAGES = 6      # Bilder pro Aufruf: aktuelle Nachricht + frühere aus dem Chat
+DOC_CONTEXT_CHARS = 60_000  # Text angehängter Dokumente pro Aufruf (neueste zuerst)
+
+
+def _attach_label(t: Turn) -> str:
+    parts = []
+    if t.images:
+        parts.append(f"{len(t.images)} image(s)")
+    parts += [f"document '{n}'" for n, _ in t.docs]
+    return f" [attached: {', '.join(parts)}]" if parts else ""
+
+
+def chat_attachments(history: list[Turn], images: list[str] | None, docs: list[tuple[str, str]] | None
+                     ) -> tuple[list[str], list[str], list[tuple[str, str]]]:
+    """Anhänge, die im Kontext bleiben: (aktuelle Bilder, frühere Bilder, alle Dokumente).
+    Frühere Bilder: die neuesten zuerst, bis MAX_CONTEXT_IMAGES erreicht ist."""
+    cur = list(images or [])[:MAX_CONTEXT_IMAGES]
+    earlier: list[str] = []
+    for t in reversed(history):
+        if t.role != "user":
+            continue
+        for p in reversed(t.images):
+            if len(cur) + len(earlier) >= MAX_CONTEXT_IMAGES:
+                break
+            if p not in cur and p not in earlier and Path(p).is_file():
+                earlier.append(p)
+    earlier.reverse()
+    all_docs = [d for t in history if t.role == "user" for d in t.docs] + list(docs or [])
+    return cur, earlier, all_docs
+
+
+def docs_section(docs: list[tuple[str, str]], budget: int = DOC_CONTEXT_CHARS) -> str:
+    """Angehängte Dokumente als Prompt-Abschnitt; die neuesten zuerst ins Budget, gekürzt mit Hinweis."""
+    if not docs:
+        return ""
+    kept: list[tuple[str, str, bool]] = []
+    left = budget
+    for name, text in reversed(docs):
+        if left <= 500:
+            kept.append((name, "", True))
+            continue
+        cut = len(text) > left
+        kept.append((name, text[:left], cut))
+        left -= min(len(text), left)
+    parts = []
+    for name, text, cut in reversed(kept):
+        body = text if text else "(not included – too long for this request)"
+        parts.append(f"### Document: {name}\n\n{body}" + ("\n\n[… truncated]" if cut and text else ""))
+    return ("\n\n## Documents the student attached in this chat\n\nThe student attached these files earlier in "
+            "this chat or with this message. Their extracted text is below: read it and use it to answer. Do not "
+            "say you cannot open attachments.\n\n" + "\n\n".join(parts))
 
 
 @dataclass
@@ -263,7 +318,8 @@ class Agent:
         check = _template("check_block.md") if verify else ""
         hist = ""
         if history:
-            lines = [f"**{'Student' if t.role == 'user' else 'Assistant'}:** {t.text[:1500]}" for t in history[-6:]]
+            lines = [f"**{'Student' if t.role == 'user' else 'Assistant'}:** {t.text[:1500]}{_attach_label(t)}"
+                     for t in history[-6:]]
             hist = "## Conversation so far (for context)\n\n" + "\n\n".join(lines)
         context = "\n\n".join(_format_chunk(i, c, self.names, lab) for i, (c, lab) in enumerate(picked, 1)) \
             or "(no matching course material found)"
@@ -350,13 +406,14 @@ class Agent:
         return res
 
     def handle(self, message: str, *, course_id: str | None = None, history: list[Turn] | None = None,
-               on_status: Callable[[str], None] | None = None, images: list[str] | None = None) -> Answer:
+               on_status: Callable[[str], None] | None = None, images: list[str] | None = None,
+               docs: list[tuple[str, str]] | None = None) -> Answer:
         holder: dict = {}
         m = _COURSE_PREFIX.match(message)
         start = f"/{m.group(1).lower()}" if m and m.group(1).lower() in SKILLS else "Frage"
         with self.usage.request(start) as rid:
             ans = self._handle(message, course_id=course_id, history=history, on_status=on_status, images=images,
-                               holder=holder)
+                               docs=docs, holder=holder)
         ans.names = self.names
         ans.course = holder.get("course")
         try:
@@ -368,8 +425,10 @@ class Agent:
         return ans
 
     def _handle(self, message: str, *, course_id: str | None, history: list[Turn] | None,
-                on_status: Callable[[str], None] | None, images: list[str] | None, holder: dict) -> Answer:
+                on_status: Callable[[str], None] | None, images: list[str] | None, holder: dict,
+                docs: list[tuple[str, str]] | None = None) -> Answer:
         history = history or []
+        images, earlier_images, all_docs = chat_attachments(history, images, docs)
         status = _Status(on_status)
 
         # Laufende Lektion? (letzte Agenten-Antwort enthielt "Lernen #l · Schritt n")
@@ -499,7 +558,8 @@ class Agent:
                     return Answer("Für `/check` bitte zuerst ein Fach wählen, z. B. `/physik`. Alle Fächer: `/kurse`.",
                                   r)
                 from ..skills.check import run_check
-                rep = run_check(self, r.question, course_id=course.id, images=images, on_status=status.append)
+                rep = run_check(self, r.question, course_id=course.id, images=images or earlier_images,
+                                on_status=status.append)
                 return Answer(rep.render(course.name), r, provider=rep.grader, sources=rep.sources,
                               status=list(status), prerendered=True)
             return Answer(f"`/{r.skill}` ist noch nicht gebaut (kommt in Phase 3–6).", r)
@@ -524,11 +584,21 @@ class Agent:
             prompt += figure_note(len(figs))
             status.append(f"{len(figs)} Seite(n) mit Abbildung angehängt")
             images = figs + list(images or [])
-        if images and len(images) > len(figs):
-            prompt += (f"\n\n(The student attached {len(images) - len(figs)} image(s) to this message – usually their own "
+        if all_docs:
+            prompt += docs_section(all_docs)
+            status.append(f"{len(all_docs)} Dokument(e) im Kontext")
+        if earlier_images:
+            prompt += (f"\n\n(Also attached to this request: {len(earlier_images)} image(s) the student attached "
+                       "earlier in this chat, after the images of this message. Use them when the question refers to "
+                       "them.)")
+            status.append(f"{len(earlier_images)} frühere(s) Bild(er) aus dem Chat")
+            images = list(images or []) + earlier_images
+        n_now = len(images or []) - len(figs) - len(earlier_images)
+        if n_now > 0:
+            prompt += (f"\n\n(The student attached {n_now} image(s) to this message – usually their own "
                        "handwritten work or the problem sheet. The images are attached to this request: read them "
                        "carefully and refer to what they show.)")
-            status.append(f"{len(images) - len(figs)} Bild(er) angehängt")
+            status.append(f"{n_now} Bild(er) angehängt")
 
         order = [r.provider] + [p for p in ("codex", "claude") if p != r.provider]
         if images and r.rule != "R1":      # nur Codex kann Bilder lesen

@@ -93,8 +93,9 @@ def test_context_image_follow_up(course_dir):  # noqa: F811
     files = client.get(f"/api/ui/chats/{cid}").json()["messages"][0]["meta"]["files"]
     _send(client, chat_id=cid, text="Stimmt es, was ich gemacht habe?", context_files=files)
     assert codex.images[-1] and codex.images[-1][0].endswith(files[0])
-    _send(client, chat_id=cid, text="Und allgemein?", context_files=["../../chats.sqlite"])   # ungültig -> ohne Bild
-    assert not codex.images[-1]
+    _send(client, chat_id=cid, text="Und allgemein?", context_files=["../../chats.sqlite"])   # ungültig -> ignoriert
+    # Frühere Bilder des Chats bleiben im Kontext, der ungültige Pfad wird nie mitgeschickt
+    assert all(p.endswith(files[0]) for p in codex.images[-1] or [])
 
 
 def test_open_webui_continuation_reuses_photo(course_dir):  # noqa: F811

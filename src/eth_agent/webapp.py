@@ -107,7 +107,9 @@ def course_switched_in(history: list[Turn]) -> bool:
     return False
 
 
-_FILE_NAME = re.compile(r"^[0-9a-f]{32}\.(png|jpg|webp|gif)$")
+_FILE_NAME = re.compile(r"^[0-9a-f]{32}\.(png|jpg|webp|gif|txt)$")
+MAX_DOCS = 5                 # angehängte Dokumente pro Nachricht
+MAX_DOC_CHARS = 200_000      # Text pro Dokument
 
 
 def save_images(urls: list, folder: Path) -> list[str]:
@@ -133,6 +135,43 @@ def save_images(urls: list, folder: Path) -> list[str]:
     return out
 
 
+def save_docs(docs: list, folder: Path) -> list[dict]:
+    """Angehängte Dokumente (Name + Text, z. B. aus PDF oder Textdatei) im Ordner des Chats speichern,
+    damit sie in späteren Nachrichten im Kontext bleiben. Gibt [{file, name, chars}] zurück."""
+    import uuid
+    out = []
+    for d in (docs or [])[:MAX_DOCS]:
+        if not isinstance(d, dict):
+            continue
+        text = str(d.get("text") or "")[:MAX_DOC_CHARS]
+        if not text.strip():
+            continue
+        name = re.sub(r"[\x00-\x1f]", "", str(d.get("name") or "Dokument"))[:120] or "Dokument"
+        folder.mkdir(parents=True, exist_ok=True)
+        fname = f"{uuid.uuid4().hex}.txt"
+        (folder / fname).write_text(text, encoding="utf-8")
+        out.append({"file": fname, "name": name, "chars": len(text)})
+    return out
+
+
+def pdf_document(data: bytes, name: str) -> tuple[dict | None, list[str], list[str]]:
+    """PDF -> (Dokument mit Text aller Seiten, Seitenbilder, Hinweise). Hat das PDF kaum Text (Scan,
+    Handschrift), werden stattdessen die ersten Seiten als Bilder gerendert."""
+    import pymupdf
+    with pymupdf.open(stream=data, filetype="pdf") as doc:
+        n = doc.page_count
+        pages = [doc[i].get_text().strip() for i in range(n)]
+        chars = sum(len(t) for t in pages)
+        if n and chars / n >= 200:
+            text = "\n\n".join(f"--- Seite {i} ---\n{t}" for i, t in enumerate(pages, 1) if t)
+            notes = [f"{name}: Text gekürzt (sehr langes Dokument)"] if len(text) > MAX_DOC_CHARS else []
+            return {"name": name, "text": text[:MAX_DOC_CHARS], "pages": n}, [], notes
+    urls, notes = inbox_images([data])
+    return None, urls, notes
+
+
+ATTACH_ONLY = ("Ich habe Dateien angehängt. Schau sie dir an und sag mir kurz, worum es geht und wobei du mir "
+               "damit helfen kannst.")
 INBOX_DEFAULT = ("Das ist eine Seite aus meinen Notizen (GoodNotes). Prüfe meinen Lösungsweg: Stimmt er? Wenn nicht, "
                  "zeig mir den ersten Fehler und gib mir einen Tipp, ohne gleich die ganze Lösung zu verraten.")
 MAX_PDF_PAGES = 4
@@ -434,9 +473,11 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
         if chat_id and chats.get(chat_id) is None:
             raise HTTPException(404, "Chat nicht gefunden")
         image_urls = body.get("images") or []
+        doc_items = body.get("docs") or []
         # Bilder einer früheren Nachricht dieses Chats, die als Kontext angehängt bleiben ("bezieht sich auf")
         context_files = [str(n) for n in (body.get("context_files") or []) if _FILE_NAME.match(str(n))][:MAX_IMAGES]
         reuse_files: list[str] = []
+        reuse_docs: list[dict] = []
         last = None
         if mode:
             if not chat_id:
@@ -447,8 +488,9 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
             lmeta = last["meta"] or {}
             frame = last["frame"]
             reuse_files = list(lmeta.get("files") or [])
+            reuse_docs = list(lmeta.get("docs") or [])
             context_files = list(lmeta.get("context_files") or [])
-            image_urls = []
+            image_urls, doc_items = [], []
             old_q = lmeta.get("question")
             if old_q is None:   # ältere Nachrichten: Aktion ohne eigene Frage steht als Beschriftung im Text
                 old_q = "" if frame and last["action"] in ACTIONS and last["text"] == ACTIONS[last["action"]][0] \
@@ -456,13 +498,13 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
             if mode == "regenerate":
                 text, action = old_q, last["action"] or "erklaeren"
             else:
-                if not text and not frame and not reuse_files:
+                if not text and not frame and not reuse_files and not reuse_docs:
                     raise HTTPException(400, "Leere Nachricht")
                 action = "frage" if text else (last["action"] or "erklaeren")
         else:
             frame = _parse_frame(cfg, body.get("frame"))
             action = str(body.get("action") or ("frage" if text else "erklaeren"))
-            if not text and not frame and not image_urls:
+            if not text and not frame and not image_urls and not doc_items:
                 raise HTTPException(400, "Leere Nachricht")
         if action not in ACTIONS:
             action = "erklaeren"
@@ -490,7 +532,10 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
             folder = files_dir(chat_id)
             names = reuse_files or save_images(image_urls, folder)
             images = [str(folder / n) for n in names if (folder / n).is_file()]
-            prior = chats.history(chat_id)
+            saved_docs = reuse_docs if mode else save_docs(doc_items, folder)
+            docs = [(d["name"], (folder / d["file"]).read_text(encoding="utf-8", errors="replace"))
+                    for d in saved_docs if (folder / str(d.get("file"))).is_file()]
+            prior = chats.history(chat_id, folder)   # mit Anhängen früherer Nachrichten
             ctx = [n for n in context_files if (folder / n).is_file()] if not names else []
             if not names and not ctx and not frame:
                 # Antwort auf die /check-Rückfrage ("1 e"): Foto der /check-Nachricht automatisch wieder mitschicken
@@ -504,6 +549,8 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
             meta = {"question": text}
             if names:
                 meta.update(images=len(names), files=names)
+            if saved_docs:
+                meta["docs"] = saved_docs
             if ctx:
                 meta["context_files"] = ctx
             umid = chats.add_message(chat_id, "user", shown, frame=frame, action=action if frame else None, meta=meta)
@@ -536,8 +583,9 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
             else:
                 cur = chats.get(chat_id)
                 course_id = cur["course"] if cur and cur["course"] and not course_switched_in(history) else None
-                ans = agent.handle(text, course_id=course_id, history=history, images=images or None,
-                                   on_status=on_status)
+                ask = text or (ATTACH_ONLY if (images or docs) else "")
+                ans = agent.handle(ask, course_id=course_id, history=history, images=images or None,
+                                   docs=docs or None, on_status=on_status)
 
             display, footer = split_answer(ans)
             sources = [{"n": i, "citation": c.citation(agent.names.get(c.course)), "path": c.rel_path,
@@ -578,19 +626,29 @@ def mount_webapp(app: FastAPI, cfg: Config, agent, api_key: str | None, busy: th
     async def convert(request: Request) -> dict:
         """Eingefügte Datei (v. a. PDF) -> data:-URLs der Seiten, die die Oberfläche als Bild-Anhänge zeigt."""
         form = await request.form()
-        blobs = [await v.read() for k, v in form.multi_items() if k.startswith("file") and hasattr(v, "read")]
-        blobs = [b for b in blobs if b]
-        if not blobs:
+        items = [(getattr(v, "filename", None) or "Datei", await v.read())
+                 for k, v in form.multi_items() if k.startswith("file") and hasattr(v, "read")]
+        items = [(n, b) for n, b in items if b]
+        if not items:
             raise HTTPException(400, "Keine Datei erhalten")
-        if sum(len(b) for b in blobs) > 3 * MAX_IMAGE_BYTES:
+        if sum(len(b) for _, b in items) > 3 * MAX_IMAGE_BYTES:
             raise HTTPException(413, "Datei zu gross")
+        urls, notes, docs = [], [], []
         try:
-            urls, notes = inbox_images(blobs)
+            for name, data in items:
+                if data[:4] == b"%PDF":
+                    doc, u, n = pdf_document(data, name)
+                    if doc:
+                        docs.append(doc)
+                else:
+                    u, n = inbox_images([data])
+                urls += u
+                notes += n
         except ValueError as e:
             raise HTTPException(415, str(e))
         except Exception:
             raise HTTPException(415, "Datei konnte nicht gelesen werden")
-        return {"images": urls, "notes": notes}
+        return {"images": urls[:MAX_IMAGES], "docs": docs, "notes": notes}
 
     # ------------------------------------------------------------------ iOS-Kurzbefehl
     @app.post("/api/ui/inbox", dependencies=[Depends(require)])
